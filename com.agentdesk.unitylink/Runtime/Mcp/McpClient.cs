@@ -1,0 +1,291 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace AgentDesk.Mcp
+{
+    public class McpTool
+    {
+        public string Name;
+        public string Description;
+        public JObject InputSchema;
+    }
+
+    public class McpToolResult
+    {
+        public string Text;
+        public bool IsError;
+        public JObject Raw;
+    }
+
+    public class McpException : Exception
+    {
+        public int Code { get; }
+        public McpException(string message, int code = 0) : base(message) { Code = code; }
+    }
+
+    /// <summary>
+    /// A Model Context Protocol client: initialize handshake, tools/list, tools/call.
+    /// Transport-agnostic (stdio or Streamable HTTP).
+    /// </summary>
+    public class McpClient : IDisposable
+    {
+        public const string ProtocolVersion = "2025-06-18";
+        const string ClientName = "AgentDesk";
+        const string ClientVersion = "1.0.0";
+
+        readonly IMcpTransport _transport;
+        readonly ConcurrentDictionary<long, TaskCompletionSource<JObject>> _pending = new ConcurrentDictionary<long, TaskCompletionSource<JObject>>();
+        long _nextId;
+        bool _disposed;
+
+        public string Name { get; }
+        public McpServerConfig Config { get; }
+        public string ServerName { get; private set; }
+        public string ServerVersion { get; private set; }
+        public string Instructions { get; private set; }
+        public List<McpTool> Tools { get; private set; } = new List<McpTool>();
+        public bool IsConnected { get; private set; }
+
+        /// <summary>Server said its tool list changed. Fired on a background thread.</summary>
+        public event Action ToolsChanged;
+        public event Action<string> Log;
+        public event Action<string> Disconnected;
+
+        public McpClient(string name, McpServerConfig cfg)
+        {
+            Name = name;
+            Config = cfg;
+            _transport = cfg.IsHttp ? (IMcpTransport)new StreamableHttpTransport(name, cfg) : new StdioTransport(name, cfg);
+            _transport.MessageReceived += OnMessage;
+            _transport.Log += s => Log?.Invoke(s);
+            _transport.Closed += reason =>
+            {
+                IsConnected = false;
+                FailAll(new McpException($"MCP server '{Name}' closed: {reason}"));
+                Disconnected?.Invoke(reason);
+            };
+        }
+
+        public async Task ConnectAsync(CancellationToken ct)
+        {
+            await _transport.StartAsync(ct);
+
+            var init = await RequestAsync("initialize", new JObject
+            {
+                ["protocolVersion"] = ProtocolVersion,
+                ["capabilities"] = new JObject { ["roots"] = new JObject { ["listChanged"] = false } },
+                ["clientInfo"] = new JObject { ["name"] = ClientName, ["version"] = ClientVersion }
+            }, TimeSpan.FromSeconds(Math.Max(60, Config.TimeoutSeconds)), ct);
+
+            var negotiated = (string)init["protocolVersion"] ?? ProtocolVersion;
+            _transport.SetProtocolVersion(negotiated);
+            ServerName = (string)init["serverInfo"]?["name"] ?? Name;
+            ServerVersion = (string)init["serverInfo"]?["version"] ?? "";
+            Instructions = (string)init["instructions"];
+
+            await NotifyAsync("notifications/initialized", null, ct);
+            IsConnected = true;
+            await RefreshToolsAsync(ct);
+        }
+
+        public async Task RefreshToolsAsync(CancellationToken ct)
+        {
+            var tools = new List<McpTool>();
+            string cursor = null;
+            do
+            {
+                var p = new JObject();
+                if (cursor != null) p["cursor"] = cursor;
+                var res = await RequestAsync("tools/list", p, TimeSpan.FromSeconds(60), ct);
+                if (res["tools"] is JArray arr)
+                {
+                    foreach (var t in arr.OfType<JObject>())
+                    {
+                        tools.Add(new McpTool
+                        {
+                            Name = (string)t["name"],
+                            Description = (string)t["description"] ?? "",
+                            InputSchema = t["inputSchema"] as JObject ?? new JObject { ["type"] = "object" }
+                        });
+                    }
+                }
+                cursor = (string)res["nextCursor"];
+            } while (!string.IsNullOrEmpty(cursor));
+            Tools = tools;
+        }
+
+        public async Task<McpToolResult> CallToolAsync(string tool, JObject args, CancellationToken ct)
+        {
+            var res = await RequestAsync("tools/call", new JObject
+            {
+                ["name"] = tool,
+                ["arguments"] = args ?? new JObject()
+            }, TimeSpan.FromSeconds(Config.TimeoutSeconds), ct);
+
+            return new McpToolResult
+            {
+                Raw = res,
+                IsError = res["isError"]?.Type == JTokenType.Boolean && (bool)res["isError"],
+                Text = ContentToText(res)
+            };
+        }
+
+        /// <summary>Flattens MCP content blocks into text an LLM can read.</summary>
+        public static string ContentToText(JObject result)
+        {
+            var sb = new StringBuilder();
+            if (result["content"] is JArray content)
+            {
+                foreach (var block in content.OfType<JObject>())
+                {
+                    var type = (string)block["type"];
+                    switch (type)
+                    {
+                        case "text":
+                            sb.AppendLine((string)block["text"]);
+                            break;
+                        case "image":
+                        case "audio":
+                            var data = (string)block["data"] ?? "";
+                            sb.AppendLine($"[{type}: {(string)block["mimeType"]}, ~{data.Length * 3 / 4 / 1024} KB - binary content not shown]");
+                            break;
+                        case "resource":
+                            var r = block["resource"];
+                            sb.AppendLine((string)r?["text"] ?? $"[resource {(string)r?["uri"]}]");
+                            break;
+                        case "resource_link":
+                            sb.AppendLine($"[resource link: {(string)block["uri"]}]");
+                            break;
+                        default:
+                            sb.AppendLine(block.ToString(Formatting.None));
+                            break;
+                    }
+                }
+            }
+            if (sb.Length == 0 && result["structuredContent"] != null)
+                sb.Append(result["structuredContent"].ToString(Formatting.Indented));
+            return sb.ToString().TrimEnd();
+        }
+
+        // ------------------------------------------------------------------ JSON-RPC plumbing
+
+        public async Task<JObject> RequestAsync(string method, JObject @params, TimeSpan timeout, CancellationToken ct)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(McpClient));
+            var id = Interlocked.Increment(ref _nextId);
+            var tcs = new TaskCompletionSource<JObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending[id] = tcs;
+
+            var msg = new JObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method };
+            if (@params != null) msg["params"] = @params;
+
+            using (var timeoutCts = new CancellationTokenSource(timeout))
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token))
+            using (linked.Token.Register(() => tcs.TrySetCanceled()))
+            {
+                try
+                {
+                    // For HTTP the reply arrives while SendAsync reads the response; for stdio it arrives later.
+                    await _transport.SendAsync(msg, linked.Token);
+                    return await tcs.Task;
+                }
+                catch (OperationCanceledException)
+                {
+                    _ = NotifyAsync("notifications/cancelled", new JObject { ["requestId"] = id, ["reason"] = "cancelled by client" }, CancellationToken.None);
+                    if (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                        throw new TimeoutException($"MCP '{Name}' {method} timed out after {timeout.TotalSeconds:0}s.");
+                    throw;
+                }
+                finally
+                {
+                    _pending.TryRemove(id, out _);
+                }
+            }
+        }
+
+        public async Task NotifyAsync(string method, JObject @params, CancellationToken ct)
+        {
+            var msg = new JObject { ["jsonrpc"] = "2.0", ["method"] = method };
+            if (@params != null) msg["params"] = @params;
+            try { await _transport.SendAsync(msg, ct); }
+            catch (Exception e) { Log?.Invoke($"notify {method} failed: {e.Message}"); }
+        }
+
+        void OnMessage(JObject msg)
+        {
+            var hasId = msg.TryGetValue("id", out var idTok) && idTok.Type != JTokenType.Null;
+            var method = (string)msg["method"];
+
+            if (method == null && hasId)
+            {
+                // Response to one of our requests.
+                if (idTok.Type == JTokenType.Integer && _pending.TryGetValue((long)idTok, out var tcs))
+                {
+                    if (msg["error"] is JObject err)
+                        tcs.TrySetException(new McpException((string)err["message"] ?? err.ToString(Formatting.None), (int?)err["code"] ?? 0));
+                    else
+                        tcs.TrySetResult(msg["result"] as JObject ?? new JObject());
+                }
+                return;
+            }
+
+            if (method != null && hasId)
+            {
+                // Server -> client request.
+                _ = Task.Run(() => HandleServerRequest(idTok, method, msg["params"] as JObject));
+                return;
+            }
+
+            switch (method)
+            {
+                case "notifications/tools/list_changed":
+                    ToolsChanged?.Invoke();
+                    break;
+                case "notifications/message":
+                    var p = msg["params"];
+                    Log?.Invoke($"[{(string)p?["level"]}] {p?["data"]}");
+                    break;
+            }
+        }
+
+        async Task HandleServerRequest(JToken id, string method, JObject @params)
+        {
+            JObject reply = new JObject { ["jsonrpc"] = "2.0", ["id"] = id.DeepClone() };
+            switch (method)
+            {
+                case "ping":
+                    reply["result"] = new JObject();
+                    break;
+                case "roots/list":
+                    reply["result"] = new JObject { ["roots"] = new JArray() };
+                    break;
+                default:
+                    reply["error"] = new JObject { ["code"] = -32601, ["message"] = $"Client does not support '{method}'." };
+                    break;
+            }
+            try { await _transport.SendAsync(reply, CancellationToken.None); }
+            catch (Exception e) { Log?.Invoke($"reply to {method} failed: {e.Message}"); }
+        }
+
+        void FailAll(Exception e)
+        {
+            foreach (var kv in _pending) kv.Value.TrySetException(e);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            IsConnected = false;
+            FailAll(new ObjectDisposedException(nameof(McpClient)));
+            _transport.Dispose();
+        }
+    }
+}

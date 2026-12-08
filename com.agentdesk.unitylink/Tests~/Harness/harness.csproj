@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Offline tests for the providers and MCP client. Needs the .NET 8 SDK.
+       Set UnityEditorDir and NewtonsoftDll if yours differ:
+       dotnet build -p:UnityEditorDir="C:/Program Files/Unity/Hub/Editor/6000.2.8f1/Editor" -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS8632</NoWarn>
+    <UnityEditorDir Condition="'$(UnityEditorDir)'==''">C:/Program Files/Unity/Hub/Editor/6000.2.8f1/Editor</UnityEditorDir>
+    <NewtonsoftDll Condition="'$(NewtonsoftDll)'==''">$(LOCALAPPDATA)/Unity/cache/packages/packages.unity.com/com.unity.nuget.newtonsoft-json@3.2.1/Runtime/Newtonsoft.Json.dll</NewtonsoftDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Runtime/Core/*.cs;../../Runtime/Providers/*.cs;../../Runtime/Mcp/McpTransports.cs;../../Runtime/Mcp/McpClient.cs;Program.cs" />
+    <Reference Include="Newtonsoft.Json"><HintPath>$(NewtonsoftDll)</HintPath></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditorDir)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

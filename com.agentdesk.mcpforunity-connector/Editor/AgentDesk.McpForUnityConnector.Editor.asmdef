@@ -1,0 +1,28 @@
+{
+    "name": "AgentDesk.McpForUnityConnector.Editor",
+    "rootNamespace": "AgentDesk.McpForUnityConnector",
+    "references": [
+        "MCPForUnity.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Newtonsoft.Json.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "AGENTDESK_HAS_MCPFORUNITY"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.coplaydev.unity-mcp",
+            "expression": "10.0.0",
+            "define": "AGENTDESK_HAS_MCPFORUNITY"
+        }
+    ],
+    "noEngineReferences": false
+}

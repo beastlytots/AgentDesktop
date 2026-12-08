@@ -1,0 +1,13 @@
+* text=auto
+
+*.cs      text diff=csharp
+*.meta    text
+*.asmdef  text
+*.json    text
+*.uss     text
+*.tss     text
+*.md      text
+
+# Windows scripts must keep CRLF to run correctly
+*.ps1     text eol=crlf
+*.cmd     text eol=crlf

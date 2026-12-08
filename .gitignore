@@ -1,0 +1,26 @@
+# Unity folders (in case a package folder is ever opened as a project)
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+
+# .NET output of the offline test harness
+**/Tests~/Harness/bin/
+**/Tests~/Harness/obj/
+**/Tests~/Harness/requests.log
+
+# AgentDesk runtime data - can contain API keys and chat history, never commit
+agentdesk_settings.json
+conversations/
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+*.csproj.user
+*.tmp
+.DS_Store
+Thumbs.db
