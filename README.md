@@ -18,18 +18,18 @@ AgentDesk is a standalone Windows desktop chat app built with Unity 6. It works 
 
 ## Install from GitHub (Unity Package Manager)
 
-This repo holds two Unity packages. Each one installs straight from GitHub; replace `YOUR-NAME` with your GitHub user or organization.
+This repo holds two Unity packages. Each one installs straight from GitHub; the repo is `beastlytots/AgentDesktop`.
 
 | Package | Install it into | Git URL (*Package Manager > + > Add package from git URL…*) |
 |---|---|---|
-| **AgentDesk app** | a new, empty Unity 6 project, to build `AgentDesk.exe` | `https://github.com/YOUR-NAME/AgentDesk.git?path=/com.agentdesk.unitylink` |
-| **AgentDesk Connector** (optional) | your **game** project, which already has MCP for Unity | `https://github.com/YOUR-NAME/AgentDesk.git?path=/com.agentdesk.mcpforunity-connector` |
+| **AgentDesk app** | a new, empty Unity 6 project, to build `AgentDesk.exe` | `https://github.com/beastlytots/AgentDesktop.git?path=/com.agentdesk.unitylink` |
+| **AgentDesk Connector** (optional) | your **game** project, which already has MCP for Unity | `https://github.com/beastlytots/AgentDesktop.git?path=/com.agentdesk.mcpforunity-connector` |
 
 You can also add them to `Packages/manifest.json` under `"dependencies"`:
 
 ```json
-"com.agentdesk.unitylink": "https://github.com/YOUR-NAME/AgentDesk.git?path=/com.agentdesk.unitylink",
-"com.agentdesk.mcpforunity-connector": "https://github.com/YOUR-NAME/AgentDesk.git?path=/com.agentdesk.mcpforunity-connector"
+"com.agentdesk.unitylink": "https://github.com/beastlytots/AgentDesktop.git?path=/com.agentdesk.unitylink",
+"com.agentdesk.mcpforunity-connector": "https://github.com/beastlytots/AgentDesktop.git?path=/com.agentdesk.mcpforunity-connector"
 ```
 
 * **Pin a version:** add `#v1.1.0` (a git tag) or `#main` at the end of the URL. Without it, Unity locks to the commit it first downloads. To update, use the package's **Update** button or delete its entry from the `"lock"` section of `Packages/packages-lock.json`.
@@ -64,7 +64,7 @@ There is no prebuilt app here: you build `AgentDesk.exe` yourself from these scr
 
 1. In Unity Hub, create a new, empty **Unity 6** project (any template, for example "Universal 3D" or "3D (Built-In)"). Use a separate project so these player settings stay away from your game.
 2. Add the package using any one of these:
-   * **From GitHub:** *Window > Package Manager > + > Add package from git URL…* with `https://github.com/YOUR-NAME/AgentDesk.git?path=/com.agentdesk.unitylink`
+   * **From GitHub:** *Window > Package Manager > + > Add package from git URL…* with `https://github.com/beastlytots/AgentDesktop.git?path=/com.agentdesk.unitylink`
    * **From a downloaded copy:** *+ > Install package from disk…* and pick `com.agentdesk.unitylink/package.json`.
    * **Embedded:** with Unity closed, copy the `com.agentdesk.unitylink` folder into the project's `Packages/` folder. Do this if you want to edit the scripts.
 
@@ -155,7 +155,7 @@ This optional add-on lets MCP for Unity configure AgentDesk the same way it conf
 
 **Install** (in the Unity project you want AgentDesk to control, which already has MCP for Unity 10.x):
 
-1. Add it from GitHub: *Package Manager > + > Add package from git URL…* with `https://github.com/YOUR-NAME/AgentDesk.git?path=/com.agentdesk.mcpforunity-connector`. You can also copy the folder into the project's `Packages/` folder.
+1. Add it from GitHub: *Package Manager > + > Add package from git URL…* with `https://github.com/beastlytots/AgentDesktop.git?path=/com.agentdesk.mcpforunity-connector`. You can also copy the folder into the project's `Packages/` folder.
    The add-on only compiles when MCP for Unity is present; without it, it does nothing.
 2. Run AgentDesk.exe once. On startup it writes `%USERPROFILE%\.agentdesk\location.json`, which tells the connector where its settings file and exe are. A portable install works too.
 
