@@ -51,10 +51,10 @@ namespace AgentDesk
             {
                 for (int iteration = 0; iteration < _settings.MaxToolIterations; iteration++)
                 {
-                    var tools = provider.Config.ToolMode == ToolMode.None ? new List<ToolSpec>() : _hub.GetToolSpecs();
+                    var tools = provider.Config.ToolMode == ToolMode.None ? new List<ToolSpec>() : _hub.GetToolSpecs((server, tool) => OfferTool(provider.Config, server, tool));
                     var request = new ChatRequest
                     {
-                        SystemPrompt = BuildSystemPrompt(),
+                        SystemPrompt = BuildSystemPrompt(provider.Config, tools.Count > 0),
                         Messages = LimitImages(PrepareHistory(conv.Messages), provider.Config),
                         Tools = tools
                     };
@@ -152,7 +152,8 @@ namespace AgentDesk
                 return ChatMessage.ToolResult(call, $"Invalid JSON arguments ({e.Message}). Send a valid JSON object.", true);
             }
 
-            bool allowed = _settings.AutoApproveTools || _settings.AlwaysAllowedTools.Contains(call.Name);
+            // Reading resources changes nothing, so it never needs approval.
+            bool allowed = _settings.AutoApproveTools || McpHub.IsBuiltIn(call.Name) || _settings.AlwaysAllowedTools.Contains(call.Name);
             if (!allowed && RequestApproval != null)
             {
                 ToolStateChanged?.Invoke(call, ToolRunState.AwaitingApproval);
@@ -182,10 +183,20 @@ namespace AgentDesk
             StatusChanged?.Invoke($"Running {call.Name}...");
             try
             {
+                var changedAt = UnityAssist.NowMs();
                 var r = await _hub.CallAsync(call.Name, args, ct);
                 var text = string.IsNullOrWhiteSpace(r.Text) ? "(no output)" : r.Text;
                 if (text.Length > _settings.MaxToolResultChars)
                     text = text.Substring(0, _settings.MaxToolResultChars) + $"\n... [truncated {text.Length - _settings.MaxToolResultChars} chars]";
+
+                // After a script change, wait for Unity to compile and hand the model any compiler errors.
+                if (_settings.AutoCompileCheck && !r.IsError && _hub.TryResolve(call.Name, out var server, out var tool)
+                    && UnityAssist.IsUnityServer(_hub, server) && UnityAssist.ChangesScripts(tool, args))
+                {
+                    ToolStateChanged?.Invoke(call, ToolRunState.Running);
+                    text += await UnityAssist.CompileCheckAsync(_hub, server, changedAt, _settings.CompileCheckTimeoutSeconds,
+                        s => StatusChanged?.Invoke(s), ct);
+                }
                 ToolStateChanged?.Invoke(call, r.IsError ? ToolRunState.Error : ToolRunState.Done);
                 var toolMsg = ChatMessage.ToolResult(call, text, r.IsError);
                 toolMsg.Images = await CollectImagesAsync(call, r, ct);
@@ -309,11 +320,35 @@ namespace AgentDesk
             return output;
         }
 
-        string BuildSystemPrompt()
+        /// <summary>Tool filter: tools hidden in Settings, and the essential set for providers that use it.</summary>
+        bool OfferTool(ProviderConfig provider, string server, string tool) => OfferTool(_settings, _hub, provider, server, tool);
+
+        public static bool OfferTool(AppSettings settings, McpHub hub, ProviderConfig provider, string server, string tool)
+        {
+            if (settings.HiddenTools.TryGetValue(server, out var hidden) && hidden != null && hidden.Contains(tool)) return false;
+            if (provider.ToolSet == ToolSet.Essentials && UnityAssist.IsUnityServer(hub, server))
+                return UnityAssist.EssentialTools.Contains(tool);
+            return true;
+        }
+
+        string BuildSystemPrompt(ProviderConfig provider, bool toolsOffered)
         {
             var prompt = _settings.SystemPrompt ?? "";
             var instructions = _hub.GetServerInstructions();
             if (!string.IsNullOrWhiteSpace(instructions)) prompt += "\n\n# MCP server notes\n" + instructions;
+
+            bool unity = toolsOffered && _hub.ToolsByServer().Keys.Any(s => UnityAssist.IsUnityServer(_hub, s));
+            if (unity && _settings.UseUnityPlaybook)
+                prompt += "\n\n" + UnityAssist.LoadPlaybook().Trim();
+            if (unity && provider.ToolSet == ToolSet.Essentials)
+                prompt += "\n\nOnly the essential Unity tools are offered to you. If a task needs another MCP for Unity tool " +
+                          "(for example ProBuilder, animation, VFX, packages, tests or builds), tell the user to set this model's " +
+                          "Unity tools to \"All tools\" in Settings.";
+            if (unity && _settings.AutoCompileCheck)
+                prompt += "\n\nAfter any tool that creates, edits or deletes a C# script, the app waits for Unity to compile and appends " +
+                          "\"[" + AppInfo.Name + " compile check]\" with the result to that tool's output. Read it: fix every compiler error it lists before continuing.";
+            if (!string.IsNullOrWhiteSpace(provider.ExtraInstructions))
+                prompt += "\n\n# Notes for this model\n" + provider.ExtraInstructions.Trim();
             prompt += $"\n\nToday's date: {DateTime.Now:yyyy-MM-dd}.";
             return prompt;
         }

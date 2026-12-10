@@ -13,7 +13,7 @@
     <NewtonsoftDll Condition="'$(NewtonsoftDll)'==''">$(LOCALAPPDATA)/Unity/cache/packages/packages.unity.com/com.unity.nuget.newtonsoft-json@3.2.1/Runtime/Newtonsoft.Json.dll</NewtonsoftDll>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Runtime/Core/*.cs;../../Runtime/Providers/*.cs;../../Runtime/Mcp/McpTransports.cs;../../Runtime/Mcp/McpClient.cs;Program.cs" />
+    <Compile Include="../../Runtime/Core/*.cs;../../Runtime/Providers/*.cs;../../Runtime/Mcp/McpTransports.cs;../../Runtime/Mcp/McpClient.cs;../../Runtime/Mcp/McpHub.cs;../../Runtime/Agent/*.cs;Program.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(NewtonsoftDll)</HintPath></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditorDir)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(UnityEditorDir)/Data/Managed/UnityEngine/UnityEngine.ImageConversionModule.dll</HintPath></Reference>

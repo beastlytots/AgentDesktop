@@ -192,6 +192,56 @@ class Program
         Check(!n5, "upgrade happens only once");
         try { Directory.Delete(dir, true); } catch { }
 
+        // ---------------------------------------------------------------- 3f. Unity help: resources, tool filter, compile check
+        Console.WriteLine("3f. Unity help (fake MCP for Unity server)");
+        {
+            var hub = new McpHub();
+            var fake = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "fake_unity_mcp.py");
+            await hub.ConnectAllAsync(new Dictionary<string, McpServerConfig>
+            {
+                ["unityMCP"] = new McpServerConfig { Command = "python", Args = new List<string> { "-u", Path.GetFullPath(fake) }, TimeoutSeconds = 30 }
+            });
+            Check(hub.ToolCount == 10, "fake server connected: " + hub.ToolCount + " tools");
+            Check(UnityAssist.IsUnityServer(hub, "unityMCP"), "recognised as MCP for Unity");
+
+            var settings3 = new AppSettings();
+            var laguna = Presets.PoolsideLaguna();
+            var gpt3 = Presets.ChatGPT();
+            Check(laguna.ToolSet == ToolSet.Essentials && gpt3.ToolSet == ToolSet.All, "Laguna preset uses essentials, ChatGPT all tools");
+            var essentialSpecs = hub.GetToolSpecs((sv, t) => AgentSession.OfferTool(settings3, hub, laguna, sv, t)).Select(t => t.Name).ToList();
+            var allSpecs = hub.GetToolSpecs((sv, t) => AgentSession.OfferTool(settings3, hub, gpt3, sv, t)).Select(t => t.Name).ToList();
+            Check(!essentialSpecs.Contains("unityMCP__manage_probuilder") && essentialSpecs.Contains("unityMCP__create_script") && essentialSpecs.Count == 8,
+                "essentials hide ProBuilder/VFX/tests/packages: " + string.Join(", ", essentialSpecs));
+            Check(allSpecs.Count == 12 && allSpecs.Contains(McpHub.ReadResourceTool) && allSpecs.Contains(McpHub.ListResourcesTool), "all tools + 2 resource tools: " + allSpecs.Count);
+            settings3.HiddenTools["unityMCP"] = new List<string> { "manage_scene" };
+            Check(!hub.GetToolSpecs((sv, t) => AgentSession.OfferTool(settings3, hub, gpt3, sv, t)).Any(t => t.Name == "unityMCP__manage_scene"), "tool hidden in Settings is not offered");
+
+            var listed = await hub.CallAsync(McpHub.ListResourcesTool, new JObject(), CancellationToken.None);
+            Check(!listed.IsError && listed.Text.Contains("mcpforunity://editor/state") && listed.Text.Contains("{instance_id} (template)"), "list_resources shows resources and templates");
+            var info = await hub.CallAsync(McpHub.ReadResourceTool, new JObject { ["uri"] = "mcpforunity://project/info" }, CancellationToken.None);
+            Check(!info.IsError && info.Text.Contains("URP"), "read_resource returns project info");
+            var missing = await hub.CallAsync(McpHub.ReadResourceTool, new JObject { ["uri"] = "mcpforunity://nope" }, CancellationToken.None);
+            Check(missing.IsError && missing.Text.Contains(McpHub.ListResourcesTool), "unknown resource: clear error pointing at list_resources");
+
+            Check(UnityAssist.ChangesScripts("create_script", new JObject()) && !UnityAssist.ChangesScripts("manage_script", new JObject { ["action"] = "read" })
+                  && UnityAssist.ChangesScripts("batch_execute", JObject.Parse("{\"commands\":[{\"tool\":\"script_apply_edits\",\"params\":{}}]}"))
+                  && !UnityAssist.ChangesScripts("manage_gameobject", new JObject()), "script-changing calls detected (incl. inside batch_execute)");
+
+            foreach (var broken in new[] { false, true })
+            {
+                var since = UnityAssist.NowMs();
+                await hub.CallAsync("unityMCP__create_script", new JObject { ["path"] = "Assets/Scripts/Rotator.cs", ["contents"] = broken ? "class Rotator { BROKEN }" : "class Rotator {}" }, CancellationToken.None);
+                var statuses = new List<string>();
+                var report = await UnityAssist.CompileCheckAsync(hub, "unityMCP", since, 30, statuses.Add, CancellationToken.None);
+                Check(statuses.Count >= 1, "status shows the wait while compiling");
+                if (!broken) Check(report.Contains("finished compiling with no compiler errors"), "clean compile reported: " + report.Trim());
+                else Check(report.Contains("1 compiler error") && report.Contains("Rotator.cs(7,10): error CS1002") && !report.Contains("unrelated"),
+                    "compiler error handed to the model: " + report.Trim().Replace("\n", " | "));
+            }
+            Check(UnityAssist.DefaultPlaybook.Contains("klink__read_resource") && UnityAssist.DefaultPlaybook.Contains("linearVelocity"), "playbook mentions the resource tool and Unity 6 APIs");
+            hub.DisconnectAll();
+        }
+
         // ---------------------------------------------------------------- 4. Real MCP for Unity over stdio
         Console.WriteLine("4. MCP client -> real MCP for Unity server (uvx, stdio)");
         using (var client = new McpClient("unityMCP", Presets.UnityMcpStdio()))

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using AgentDesk.Mcp;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -38,9 +39,14 @@ namespace AgentDesk.UI
         static readonly string[] ReasoningEfforts = { "(off)", "none", "minimal", "low", "medium", "high", "xhigh" };
         static readonly string[] SuggestedOllamaModels = { "gemma4", "gemma3:4b", "gemma3:12b", "gemma3:27b", "qwen3:8b" };
 
-        public SettingsView(Action<AppSettings> onSave)
+        readonly Func<Dictionary<string, List<McpTool>>> _connectedTools;
+        readonly Func<string, bool> _isUnityServer;
+
+        public SettingsView(Action<AppSettings> onSave, Func<Dictionary<string, List<McpTool>>> connectedTools = null, Func<string, bool> isUnityServer = null)
         {
             _onSave = onSave;
+            _connectedTools = connectedTools;
+            _isUnityServer = isUnityServer;
             Root = new VisualElement();
             Root.AddToClassList("ad-overlay");
             Root.style.display = DisplayStyle.None;
@@ -56,6 +62,16 @@ namespace AgentDesk.UI
             _mcpOriginal = _mcpJson.value;
             _confirmDiscard = false;
             Root.style.display = DisplayStyle.Flex;
+        }
+
+        ScrollView _scroll;
+        VisualElement _unitySection;
+
+        /// <summary>Scrolls the open dialog to a section ("unity"); used by the -open-settings launch option.</summary>
+        public void ScrollToSection(string section)
+        {
+            if (_scroll == null || section != "unity" || _unitySection == null) return;
+            _scroll.schedule.Execute(() => _scroll.scrollOffset = new Vector2(0, _unitySection.layout.y)).ExecuteLater(300);
         }
 
         string Snapshot() => JsonConvert.SerializeObject(_work, AgentJson.Compact);
@@ -110,6 +126,7 @@ namespace AgentDesk.UI
             dialog.Add(title);
 
             var scroll = new ScrollView(ScrollViewMode.Vertical);
+            _scroll = scroll;
             scroll.AddToClassList("ad-dialog-scroll");
             dialog.Add(scroll);
 
@@ -172,6 +189,30 @@ namespace AgentDesk.UI
             certs.RegisterValueChangedCallback(e => _work.UvSystemCerts = e.newValue);
             scroll.Add(certs);
 
+            // ---------------- Unity
+            _unitySection = Section("Unity help for the model",
+                "How the app helps models use MCP for Unity well. These apply to every provider.");
+            scroll.Add(_unitySection);
+            var playbookRow = Row();
+            var playbook = new Toggle("Add the Unity playbook to the system prompt") { value = _work.UseUnityPlaybook };
+            playbook.tooltip = "Rules and a worked example for driving Unity through MCP for Unity: look before changing, check compiles, Unity 6 API names, how to pass vectors and components. Edit the file to add your project's conventions.";
+            playbook.RegisterValueChangedCallback(e => _work.UseUnityPlaybook = e.newValue);
+            playbook.AddToClassList("ad-grow");
+            playbookRow.Add(playbook);
+            playbookRow.Add(Btn("Edit playbook", "ad-btn", OpenPlaybook));
+            scroll.Add(playbookRow);
+
+            var compile = new Toggle("After a script changes, wait for Unity to compile and show errors to the model") { value = _work.AutoCompileCheck };
+            compile.tooltip = "After create_script, script_apply_edits and similar tools, the app polls mcpforunity://editor/state until Unity has compiled, then adds any compiler errors from the console to the tool result.";
+            compile.RegisterValueChangedCallback(e => _work.AutoCompileCheck = e.newValue);
+            scroll.Add(compile);
+
+            var compileWait = new IntegerField("Longest wait for a compile (seconds)") { value = _work.CompileCheckTimeoutSeconds };
+            compileWait.RegisterValueChangedCallback(e => _work.CompileCheckTimeoutSeconds = Mathf.Clamp(e.newValue, 10, 600));
+            scroll.Add(compileWait);
+
+            BuildToolFilter(scroll);
+
             // ---------------- Agent
             scroll.Add(Section("Agent", null));
             var sys = new TextField("System prompt") { multiline = true, value = _work.SystemPrompt };
@@ -222,6 +263,74 @@ namespace AgentDesk.UI
             dialog.Add(footer);
         }
 
+        void OpenPlaybook()
+        {
+            var path = UnityAssist.EnsurePlaybookFile();
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception)
+            {
+                // No app is registered for .md files.
+                try { System.Diagnostics.Process.Start("notepad.exe", "\"" + path + "\""); }
+                catch (Exception e) { _mcpError.text = "Could not open " + path + ": " + e.Message; }
+            }
+        }
+
+        /// <summary>Per-server checklist of tools offered to models (unchecked tools are hidden from every model).</summary>
+        void BuildToolFilter(VisualElement parent)
+        {
+            var servers = _connectedTools?.Invoke() ?? new Dictionary<string, List<McpTool>>();
+            var hint = servers.Count == 0
+                ? "Connect an MCP server to choose which of its tools models may use."
+                : "Unchecked tools are hidden from every model. Essentials-only providers also skip tools outside the essential set (marked *).";
+            var fold = new Foldout { text = "Tools offered to models", value = false };
+            fold.AddToClassList("ad-provider");
+            var h = new Label(hint);
+            h.AddToClassList("ad-muted");
+            fold.Add(h);
+
+            foreach (var kv in servers.OrderBy(k => k.Key))
+            {
+                var server = kv.Key;
+                bool unity = _isUnityServer?.Invoke(server) ?? false;
+                if (!_work.HiddenTools.TryGetValue(server, out var hidden) || hidden == null)
+                    hidden = new List<string>();
+
+                var head = Row();
+                var title = new Label($"{server} ({kv.Value.Count} tools)");
+                title.AddToClassList("ad-h3");
+                title.AddToClassList("ad-grow");
+                head.Add(title);
+                var toggles = new List<(Toggle t, string name)>();
+                void SetAll(Func<string, bool> on) { foreach (var (t, n) in toggles) t.value = on(n); }
+                head.Add(Btn("All", "ad-btn", () => SetAll(_ => true)));
+                if (unity) head.Add(Btn("Essentials", "ad-btn", () => SetAll(n => UnityAssist.EssentialTools.Contains(n))));
+                head.Add(Btn("None", "ad-btn", () => SetAll(_ => false)));
+                fold.Add(head);
+
+                foreach (var tool in kv.Value.OrderBy(t => t.Name))
+                {
+                    var name = tool.Name;
+                    var label = name + (unity && UnityAssist.EssentialTools.Contains(name) ? " *" : "");
+                    var t = new Toggle(label) { value = !hidden.Contains(name) };
+                    var desc = (tool.Description ?? "").Trim();
+                    t.tooltip = desc.Length > 300 ? desc.Substring(0, 300) + "..." : desc;
+                    t.RegisterValueChangedCallback(e =>
+                    {
+                        if (!_work.HiddenTools.TryGetValue(server, out var list) || list == null) _work.HiddenTools[server] = list = new List<string>();
+                        list.Remove(name);
+                        if (!e.newValue) list.Add(name);
+                        if (list.Count == 0) _work.HiddenTools.Remove(server);
+                    });
+                    toggles.Add((t, name));
+                    fold.Add(t);
+                }
+            }
+            parent.Add(fold);
+        }
+
         string AllowedText() => _work.AlwaysAllowedTools.Count == 0
             ? "Always-allowed tools: none"
             : "Always-allowed tools: " + string.Join(", ", _work.AlwaysAllowedTools);
@@ -264,6 +373,18 @@ namespace AgentDesk.UI
                 var sendImages = new Toggle("Send images to this model (needs a vision model)") { value = p.SendImages };
                 sendImages.RegisterValueChangedCallback(e => p.SendImages = e.newValue);
                 fold.Add(sendImages);
+
+                var toolSets = new List<string> { "All tools", "Essentials only (about 20 everyday tools)" };
+                var toolSet = new DropdownField("Unity tools offered", toolSets, p.ToolSet == ToolSet.Essentials ? 1 : 0);
+                toolSet.tooltip = "Smaller models (Laguna, Gemma, most Ollama models) choose the right MCP for Unity tool much more reliably from a short list. Pick All tools if the model needs ProBuilder, animation, VFX, packages, tests or builds.";
+                toolSet.RegisterValueChangedCallback(e => p.ToolSet = toolSets.IndexOf(e.newValue) == 1 ? ToolSet.Essentials : ToolSet.All);
+                fold.Add(toolSet);
+
+                var extra = new TextField("Extra instructions for this model") { multiline = true, value = p.ExtraInstructions ?? "" };
+                extra.tooltip = "Added to the system prompt for this provider only. Use it for a mistake this model keeps making, e.g. \"Always pass positions as [x, y, z] arrays.\"";
+                extra.AddToClassList("ad-json-small");
+                extra.RegisterValueChangedCallback(e => p.ExtraInstructions = e.newValue);
+                fold.Add(extra);
 
                 var temp = new FloatField(p.Kind == ProviderKind.OpenAIResponses ? "Temperature (-1 = default; ignored with reasoning)" : "Temperature (-1 = server default)") { value = p.Temperature };
                 temp.RegisterValueChangedCallback(e => p.Temperature = e.newValue);
@@ -310,7 +431,7 @@ namespace AgentDesk.UI
             _ollamaBox.Clear();
             _ollamaBox.Add(Text("Ollama server URL", _work.OllamaUrl, v => _work.OllamaUrl = v.Trim()));
 
-            var auto = new Toggle("Start Ollama automatically when AgentDesk opens") { value = _work.AutoStartOllama };
+            var auto = new Toggle("Start Ollama automatically when " + AppInfo.Name + " opens") { value = _work.AutoStartOllama };
             auto.RegisterValueChangedCallback(e => _work.AutoStartOllama = e.newValue);
             _ollamaBox.Add(auto);
 

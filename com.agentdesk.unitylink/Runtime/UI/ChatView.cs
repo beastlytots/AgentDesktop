@@ -51,7 +51,7 @@ namespace AgentDesk.UI
         {
             var box = new VisualElement();
             box.AddToClassList("ad-empty");
-            box.Add(MarkdownLite.Text("<b>AgentDesk</b>", "ad-empty-title"));
+            box.Add(MarkdownLite.Text($"<b>{AppInfo.Name}</b>", "ad-empty-title"));
             box.Add(MarkdownLite.Text(MarkdownLite.Escape($"Model: {providerName}   |   Unity tools available: {toolCount}"), "ad-muted"));
             box.Add(MarkdownLite.Text("Try: \"List the GameObjects in the open scene\" or \"Create a rotating cube with a script\".", "ad-muted"));
             _thread.Add(box);

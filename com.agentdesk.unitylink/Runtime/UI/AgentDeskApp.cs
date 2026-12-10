@@ -89,6 +89,16 @@ namespace AgentDesk.UI
             await _hub.ConnectAllAsync(_settings.McpServers);
             await ollamaTask;
             SetStatus(_hub.ToolCount > 0 ? $"Ready - {_hub.ToolCount} tools connected." : "Ready - no MCP tools connected (see sidebar).");
+            if (AppSettings.LegacyMigrationNote != null) SetStatus(AppSettings.LegacyMigrationNote);
+
+            // "-open-settings [unity]" opens Settings on start (handy for screenshots and support).
+            var cmd = Environment.GetCommandLineArgs();
+            var openAt = Array.IndexOf(cmd, "-open-settings");
+            if (openAt >= 0)
+            {
+                _settingsView.Open(_settings);
+                if (openAt + 1 < cmd.Length) _settingsView.ScrollToSection(cmd[openAt + 1]);
+            }
             if (AppSettings.LastLoadProblem != null) SetStatus(AppSettings.LastLoadProblem);
             ShowEmptyIfNeeded();
         }
@@ -222,7 +232,7 @@ namespace AgentDesk.UI
             _root.Add(BuildSidebar());
             _root.Add(BuildMain());
 
-            _settingsView = new SettingsView(OnSettingsSaved);
+            _settingsView = new SettingsView(OnSettingsSaved, () => _hub.ToolsByServer(), server => UnityAssist.IsUnityServer(_hub, server));
             _root.Add(_settingsView.Root);
 
             _logOverlay = new VisualElement();
@@ -261,7 +271,7 @@ namespace AgentDesk.UI
             var side = new VisualElement();
             side.AddToClassList("ad-sidebar");
 
-            var title = new Label("AgentDesk");
+            var title = new Label(AppInfo.Name);
             title.AddToClassList("ad-app-title");
             side.Add(title);
 
@@ -573,7 +583,7 @@ namespace AgentDesk.UI
             if (_current != null && _current.Messages.Count == 0)
             {
                 _chat.Clear();
-                _chat.ShowEmptyState(_settings.ActiveProvider?.DisplayName ?? "(none)", _hub?.ToolCount ?? 0);
+                _chat.ShowEmptyState(_settings.ActiveProvider?.DisplayName ?? "(none)", OfferedToolCount(_settings.ActiveProvider));
             }
         }
 
@@ -693,11 +703,21 @@ namespace AgentDesk.UI
             UpdateHeader();
         }
 
+        /// <summary>MCP tools this provider is actually offered (after the essentials set and hidden tools).</summary>
+        int OfferedToolCount(ProviderConfig p)
+        {
+            if (_hub == null || p == null) return 0;
+            if (p.ToolMode == ToolMode.None) return 0;
+            return _hub.GetToolSpecs((server, tool) => AgentSession.OfferTool(_settings, _hub, p, server, tool)).Count(t => !McpHub.IsBuiltIn(t.Name));
+        }
+
         void UpdateHeader()
         {
             var p = _settings.ActiveProvider;
             var mode = p == null ? "" : p.ToolMode == ToolMode.Native ? "native tools" : p.ToolMode == ToolMode.Prompted ? "prompted tools" : "no tools";
-            _toolsLabel.text = p == null ? "No provider" : $"{p.Model}   |   {mode}   |   {_hub?.ToolCount ?? 0} Unity tools";
+            var offered = OfferedToolCount(p);
+            var all = _hub?.ToolCount ?? 0;
+            _toolsLabel.text = p == null ? "No provider" : $"{p.Model}   |   {mode}   |   {(offered < all ? $"{offered} of {all}" : all.ToString())} Unity tools";
         }
 
         async void OnSettingsSaved(AppSettings updated)

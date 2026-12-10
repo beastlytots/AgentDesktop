@@ -16,10 +16,10 @@ namespace AgentDesk.McpForUnityConnector
         MessageType _messageType = MessageType.None;
         Vector2 _scroll;
 
-        [MenuItem("Tools/AgentDesk Connector", priority = 50)]
+        [MenuItem("Tools/K-Link Connector", priority = 50)]
         public static void Open()
         {
-            var w = GetWindow<AgentDeskConnectorWindow>("AgentDesk Connector");
+            var w = GetWindow<AgentDeskConnectorWindow>("K-Link Connector");
             w.minSize = new Vector2(460, 380);
             w.Refresh();
         }
@@ -50,27 +50,27 @@ namespace AgentDesk.McpForUnityConnector
         {
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
 
-            EditorGUILayout.LabelField("AgentDesk Connector", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("K-Link Connector", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
-                "Connects this project's MCP for Unity bridge to the AgentDesk app (Poolside / Gemma / Ollama), " +
-                "the same way MCP for Unity connects Claude Desktop. AgentDesk also appears in Window > MCP for Unity > Clients.",
+                "Connects this project's MCP for Unity bridge to the K-Link app (Poolside / Gemma / Ollama), " +
+                "the same way MCP for Unity connects Claude Desktop. K-Link also appears in Window > MCP for Unity > Clients.",
                 MessageType.Info);
 
             // ------------------------------------------------ where is AgentDesk
             EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("AgentDesk settings file", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("K-Link settings file", EditorStyles.boldLabel);
             var path = AgentDeskLocator.ResolveSettingsPath(out var source);
             EditorGUILayout.SelectableLabel(path, EditorStyles.textField, GUILayout.Height(EditorGUIUtility.singleLineHeight));
             EditorGUILayout.LabelField("Found via: " + source switch
             {
                 AgentDeskLocator.PathSource.ChosenInWindow => "folder you chose",
-                AgentDeskLocator.PathSource.ReportedByAgentDesk => "AgentDesk (last time it ran)",
-                _ => "AgentDesk's default location"
+                AgentDeskLocator.PathSource.ReportedByAgentDesk => "K-Link (last time it ran)",
+                _ => "K-Link's default location"
             } + (File.Exists(path) ? "" : "   (file doesn't exist yet - it will be created)"), EditorStyles.miniLabel);
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Choose AgentDesk folder..."))
+                if (GUILayout.Button("Choose K-Link folder..."))
                     ChooseFolder();
                 using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(AgentDeskLocator.SettingsOverride)))
                 {
@@ -89,14 +89,14 @@ namespace AgentDesk.McpForUnityConnector
             }
 
             if (!AgentDeskLocator.IsAgentDeskKnown)
-                EditorGUILayout.HelpBox("AgentDesk hasn't run on this computer yet. Start AgentDesk.exe once, or choose its folder above.", MessageType.Warning);
+                EditorGUILayout.HelpBox("K-Link hasn't run on this computer yet. Start K-Link.exe once, or choose its folder above.", MessageType.Warning);
 
             // ------------------------------------------------ status + connect
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField("Connection", EditorStyles.boldLabel);
             var status = _configurator.Status;
             var entry = AgentDeskLocator.ReadServerEntry(path);
-            var transport = entry == null ? "none" : entry["url"] != null ? "HTTP " + entry["url"] : "stdio (AgentDesk starts the server)";
+            var transport = entry == null ? "none" : entry["url"] != null ? "HTTP " + entry["url"] : "stdio (K-Link starts the server)";
             EditorGUILayout.LabelField("Status", StatusText(status));
             EditorGUILayout.LabelField("Transport", transport);
 
@@ -109,7 +109,7 @@ namespace AgentDesk.McpForUnityConnector
                 }
                 else
                 {
-                    if (GUILayout.Button("Connect this project to AgentDesk", GUILayout.Height(28))) DoConfigure();
+                    if (GUILayout.Button("Connect this project to K-Link", GUILayout.Height(28))) DoConfigure();
                 }
             }
             EditorGUILayout.LabelField("Uses the transport selected in MCP for Unity (stdio or HTTP).", EditorStyles.miniLabel);
@@ -119,7 +119,7 @@ namespace AgentDesk.McpForUnityConnector
             using (new EditorGUI.DisabledScope(entry != null && entry["url"] != null))
             {
                 var pin = EditorGUILayout.ToggleLeft(
-                    $"Pin AgentDesk to this project ('{AgentDeskLocator.ProjectInstanceName}') when several Editors are open",
+                    $"Pin K-Link to this project ('{AgentDeskLocator.ProjectInstanceName}') when several Editors are open",
                     AgentDeskLocator.PinToThisProject);
                 if (pin != AgentDeskLocator.PinToThisProject)
                 {
@@ -127,12 +127,12 @@ namespace AgentDesk.McpForUnityConnector
                     if (status == McpStatus.Configured)
                     {
                         AgentDeskLocator.ApplyPin(path);
-                        SetMessage(pin ? "AgentDesk will target this project." : "Pin removed: AgentDesk targets whichever Editor MCP for Unity picks.", MessageType.Info);
+                        SetMessage(pin ? "K-Link will target this project." : "Pin removed: K-Link targets whichever Editor MCP for Unity picks.", MessageType.Info);
                     }
                 }
             }
             if (entry != null && entry["url"] != null)
-                EditorGUILayout.LabelField("(Pinning applies to stdio. With HTTP, pick the instance from AgentDesk's chat.)", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("(Pinning applies to stdio. With HTTP, pick the instance from K-Link's chat.)", EditorStyles.miniLabel);
 
             // ------------------------------------------------ actions
             EditorGUILayout.Space(8);
@@ -140,7 +140,7 @@ namespace AgentDesk.McpForUnityConnector
             {
                 using (new EditorGUI.DisabledScope(AgentDeskLocator.ResolveExePath() == null))
                 {
-                    if (GUILayout.Button("Launch AgentDesk"))
+                    if (GUILayout.Button("Launch K-Link"))
                     {
                         var ok = AgentDeskLocator.LaunchAgentDesk(out var msg);
                         SetMessage(msg, ok ? MessageType.Info : MessageType.Error);
@@ -170,7 +170,7 @@ namespace AgentDesk.McpForUnityConnector
             try
             {
                 _configurator.Configure();
-                SetMessage("Connected. AgentDesk picks up the change automatically (or press 'Reconnect all' in AgentDesk).", MessageType.Info);
+                SetMessage("Connected. K-Link picks up the change automatically (or press 'Reconnect all' in K-Link).", MessageType.Info);
             }
             catch (Exception e)
             {
@@ -184,7 +184,7 @@ namespace AgentDesk.McpForUnityConnector
             try
             {
                 _configurator.Unregister();
-                SetMessage("Removed the unityMCP entry from AgentDesk's settings.", MessageType.Info);
+                SetMessage("Removed the unityMCP entry from K-Link's settings.", MessageType.Info);
             }
             catch (Exception e)
             {
@@ -195,21 +195,21 @@ namespace AgentDesk.McpForUnityConnector
 
         void ChooseFolder()
         {
-            var folder = EditorUtility.OpenFolderPanel("Choose the AgentDesk folder (where AgentDesk.exe is) or its data folder", "", "");
+            var folder = EditorUtility.OpenFolderPanel("Choose the K-Link folder (where K-Link.exe is) or its data folder", "", "");
             if (string.IsNullOrEmpty(folder)) return;
 
             var settings = Path.Combine(folder, AgentDeskLocator.SettingsFileName);
-            var exe = Path.Combine(folder, "AgentDesk.exe");
-            if (File.Exists(exe))
+            var exe = AgentDeskLocator.FindExeIn(folder);
+            if (exe != null)
             {
                 AgentDeskLocator.ExeOverride = exe;
                 if (!File.Exists(settings))
-                    SetMessage("A settings file in the exe's folder makes AgentDesk run in portable mode (data kept next to the exe). " +
+                    SetMessage("A settings file in the exe's folder makes K-Link run in portable mode (data kept next to the exe). " +
                                "Click Connect to create it.", MessageType.Info);
             }
             else if (!File.Exists(settings))
             {
-                SetMessage($"No {AgentDeskLocator.SettingsFileName} or AgentDesk.exe in that folder.", MessageType.Warning);
+                SetMessage($"No {AgentDeskLocator.SettingsFileName} or K-Link.exe in that folder.", MessageType.Warning);
                 return;
             }
             AgentDeskLocator.SettingsOverride = settings;
@@ -218,12 +218,12 @@ namespace AgentDesk.McpForUnityConnector
 
         static string StatusText(McpStatus s) => s switch
         {
-            McpStatus.Configured => "Connected (AgentDesk will use this project's MCP for Unity)",
+            McpStatus.Configured => "Connected (K-Link will use this project's MCP for Unity)",
             McpStatus.NotConfigured => "Not connected",
-            McpStatus.MissingConfig => "AgentDesk settings found, but no unityMCP entry",
+            McpStatus.MissingConfig => "K-Link settings found, but no unityMCP entry",
             McpStatus.VersionMismatch => "Server version differs from the plugin - click Update connection",
             McpStatus.IncorrectPath => "Entry is out of date - click Update connection",
-            McpStatus.Error => "Error reading AgentDesk settings",
+            McpStatus.Error => "Error reading K-Link settings",
             _ => s.ToString()
         };
     }

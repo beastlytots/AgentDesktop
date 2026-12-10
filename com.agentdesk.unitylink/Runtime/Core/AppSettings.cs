@@ -33,6 +33,14 @@ namespace AgentDesk
         None
     }
 
+    public enum ToolSet
+    {
+        /// <summary>Every tool the MCP servers offer (minus any hidden in Settings).</summary>
+        All,
+        /// <summary>For MCP for Unity: only the everyday scene, object, script, asset, console and camera tools.</summary>
+        Essentials
+    }
+
     [Serializable]
     public class ProviderConfig
     {
@@ -58,6 +66,10 @@ namespace AgentDesk
         public string ReasoningEffort = "";
         /// <summary>Send pictures (attachments, tool screenshots) to this model. Turn off for text-only models.</summary>
         public bool SendImages = true;
+        /// <summary>Which Unity tools this model sees: all, or a short essential set that smaller models choose from more reliably.</summary>
+        public ToolSet ToolSet = ToolSet.All;
+        /// <summary>Extra instructions added to the system prompt for this provider only (e.g. notes for a model that keeps making one mistake).</summary>
+        public string ExtraInstructions = "";
         public Dictionary<string, string> ExtraHeaders = new Dictionary<string, string>();
 
         public ProviderConfig Clone() => JsonConvert.DeserializeObject<ProviderConfig>(JsonConvert.SerializeObject(this, AgentJson.Settings), AgentJson.Settings);
@@ -108,12 +120,19 @@ namespace AgentDesk
         /// Fixes TLS/download errors behind corporate proxies and antivirus HTTPS scanning.
         /// </summary>
         public bool UvSystemCerts = true;
+        /// <summary>Add the Unity playbook (unity_playbook.md in the data folder) to the system prompt when a Unity MCP server is connected.</summary>
+        public bool UseUnityPlaybook = true;
+        /// <summary>After a tool creates or edits a script, wait for Unity to compile and attach any compiler errors to the tool result.</summary>
+        public bool AutoCompileCheck = true;
+        public int CompileCheckTimeoutSeconds = 90;
+        /// <summary>Tools hidden from every model, per MCP server name (Settings > Unity tools).</summary>
+        public Dictionary<string, List<string>> HiddenTools = new Dictionary<string, List<string>>();
         /// <summary>Bumped when new default providers are added, so existing installs get them once.</summary>
         public int SettingsVersion;
-        public const int CurrentSettingsVersion = 2;
+        public const int CurrentSettingsVersion = 3;
 
         public const string DefaultSystemPrompt =
-@"You are AgentDesk, a game-development assistant connected to a running Unity 6 Editor through MCP tools.
+@"You are K-Link, a game-development assistant connected to a running Unity 6 Editor through MCP tools.
 - Use the tools to inspect the project (scenes, GameObjects, scripts, console) before changing it.
 - Prefer small, verifiable steps. After creating or editing scripts, read the Unity console for compile errors and fix them.
 - When a tool fails, read the error, adjust the arguments and retry instead of guessing.
@@ -139,6 +158,62 @@ namespace AgentDesk
             }
         }
 
+        /// <summary>
+        /// The app was called AgentDesk before 1.3.0, and Unity names the data folder after the product
+        /// (LocalLow\AgentDesk\AgentDesk). On the first K-Link start, copy settings, backups, conversations,
+        /// images and the playbook from the old folder so nothing is lost. The old folder is left as it was.
+        /// </summary>
+        static void MigrateLegacyDataFolder()
+        {
+            try
+            {
+                var target = DataFolder;
+                if (File.Exists(Path.Combine(target, FileName))) return; // already set up (or portable)
+                var legacy = LegacyDataFolder;
+                if (legacy == null || !File.Exists(Path.Combine(legacy, FileName))) return;
+                if (string.Equals(Path.GetFullPath(legacy).TrimEnd('\\', '/'), Path.GetFullPath(target).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) return;
+                CopyFolder(legacy, target);
+                LegacyMigrationNote = $"Settings and chats were copied from the old {AppInfo.LegacyName} folder ({legacy}).";
+                Debug.Log("[AgentDesk] " + LegacyMigrationNote);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[AgentDesk] Could not copy data from the old AgentDesk folder: " + e.Message);
+            }
+        }
+
+        /// <summary>Set when settings were copied from the old AgentDesk data folder on this start.</summary>
+        public static string LegacyMigrationNote { get; private set; }
+
+        /// <summary>...\LocalLow\AgentDesk\AgentDesk next to this app's persistentDataPath (null if not derivable).</summary>
+        public static string LegacyDataFolder
+        {
+            get
+            {
+                var product = Directory.GetParent(Application.persistentDataPath);   // ...\LocalLow\<company>
+                var root = product?.Parent;                                          // ...\LocalLow
+                return root == null ? null : Path.Combine(root.FullName, AppInfo.LegacyName, AppInfo.LegacyName);
+            }
+        }
+
+        static void CopyFolder(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.GetFiles(from))
+            {
+                var name = Path.GetFileName(file);
+                if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".log", StringComparison.OrdinalIgnoreCase)) continue;
+                var dest = Path.Combine(to, name);
+                if (!File.Exists(dest)) File.Copy(file, dest);
+            }
+            foreach (var dir in Directory.GetDirectories(from))
+            {
+                var name = Path.GetFileName(dir);
+                if (name == "Unity" || name.StartsWith("Player", StringComparison.OrdinalIgnoreCase)) continue; // Unity caches and logs
+                CopyFolder(dir, Path.Combine(to, name));
+            }
+        }
+
         public static string PortableFolder
         {
             get
@@ -159,6 +234,7 @@ namespace AgentDesk
 
         public static AppSettings Load()
         {
+            MigrateLegacyDataFolder();
             var s = LoadFrom(FilePath, BackupPath, out var problem, out var needsSave);
             LastLoadProblem = problem;
             if (problem != null) Debug.LogWarning("[AgentDesk] " + problem);
@@ -251,9 +327,20 @@ namespace AgentDesk
             }
             else if (s.SettingsVersion < CurrentSettingsVersion)
             {
-                // Added in version 2: ChatGPT and Codex through the OpenAI API.
-                if (s.Providers.All(p => p.Id != "openai-chatgpt")) s.Providers.Add(Presets.ChatGPT());
-                if (s.Providers.All(p => p.Id != "openai-codex")) s.Providers.Add(Presets.Codex());
+                if (s.SettingsVersion < 2)
+                {
+                    // Added in version 2: ChatGPT and Codex through the OpenAI API.
+                    if (s.Providers.All(p => p.Id != "openai-chatgpt")) s.Providers.Add(Presets.ChatGPT());
+                    if (s.Providers.All(p => p.Id != "openai-codex")) s.Providers.Add(Presets.Codex());
+                }
+                if (s.SettingsVersion < 3)
+                {
+                    // Version 3: the app was renamed from AgentDesk to K-Link.
+                    if (s.SystemPrompt != null && s.SystemPrompt.StartsWith("You are AgentDesk,", StringComparison.Ordinal))
+                        s.SystemPrompt = "You are K-Link," + s.SystemPrompt.Substring("You are AgentDesk,".Length);
+                    // Version 3: smaller models get the essential Unity tool set by default.
+                    foreach (var p in s.Providers.Where(p => Presets.PrefersEssentials(p.Id))) p.ToolSet = ToolSet.Essentials;
+                }
                 s.SettingsVersion = CurrentSettingsVersion;
                 needsSave = true;
             }
@@ -374,12 +461,14 @@ namespace AgentDesk
             Providers ??= new List<ProviderConfig>();
             McpServers ??= new Dictionary<string, McpServerConfig>();
             AlwaysAllowedTools ??= new List<string>();
+            HiddenTools ??= new Dictionary<string, List<string>>();
+            if (CompileCheckTimeoutSeconds < 10) CompileCheckTimeoutSeconds = 90;
             if (string.IsNullOrWhiteSpace(SystemPrompt)) SystemPrompt = DefaultSystemPrompt;
             if (MaxToolIterations <= 0) MaxToolIterations = 30;
             if (MaxToolResultChars <= 1000) MaxToolResultChars = 30000;
             if (MaxImagesPerRequest < 0) MaxImagesPerRequest = 6;
             if (string.IsNullOrWhiteSpace(OllamaUrl)) OllamaUrl = OllamaService.DefaultUrl;
-            foreach (var p in Providers) p.ExtraHeaders ??= new Dictionary<string, string>();
+            foreach (var p in Providers) { p.ExtraHeaders ??= new Dictionary<string, string>(); p.ExtraInstructions ??= ""; }
             foreach (var m in McpServers.Values)
             {
                 m.Args ??= new List<string>();
@@ -456,8 +545,12 @@ namespace AgentDesk
             ApiKey = "env:POOLSIDE_API_KEY",
             Model = "poolside/laguna-s-2.1",
             ToolMode = ToolMode.Native,
+            ToolSet = ToolSet.Essentials,
             Temperature = 0.2f
         };
+
+        /// <summary>Presets for models that pick Unity tools more reliably from a short list.</summary>
+        public static bool PrefersEssentials(string id) => id == "poolside-laguna" || id == "gemma-ollama" || id == "gemma-google";
 
         public static ProviderConfig GemmaOllama() => Ollama("gemma4", "gemma-ollama", "Gemma 4 (Ollama, local)");
 
@@ -471,6 +564,7 @@ namespace AgentDesk
             ApiKey = "",
             Model = model,
             ToolMode = ToolMode.Native,
+            ToolSet = ToolSet.Essentials,
             Temperature = 0.3f,
             ContextLength = 32768,
             KeepAlive = "30m"
@@ -486,6 +580,7 @@ namespace AgentDesk
             Model = "gemma-3-27b-it",
             ToolMode = ToolMode.Prompted,
             FoldSystemIntoUser = true,
+            ToolSet = ToolSet.Essentials,
             Temperature = 0.3f
         };
 

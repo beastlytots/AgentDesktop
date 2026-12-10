@@ -17,6 +17,16 @@ namespace AgentDesk.Mcp
         public JObject InputSchema;
     }
 
+    /// <summary>A readable MCP resource (or a URI template such as mcpforunity://scene/{name}).</summary>
+    public class McpResource
+    {
+        public string Uri;
+        public string Name;
+        public string Description;
+        public string MimeType;
+        public bool IsTemplate;
+    }
+
     public class McpToolResult
     {
         public string Text;
@@ -53,7 +63,7 @@ namespace AgentDesk.Mcp
     public class McpClient : IDisposable
     {
         public const string ProtocolVersion = "2025-06-18";
-        const string ClientName = "AgentDesk";
+        const string ClientName = AppInfo.Name;
         const string ClientVersion = "1.0.0";
 
         readonly IMcpTransport _transport;
@@ -154,6 +164,66 @@ namespace AgentDesk.Mcp
                 IsError = res["isError"]?.Type == JTokenType.Boolean && (bool)res["isError"],
                 Text = ContentToText(res)
             };
+        }
+
+        /// <summary>resources/list and resources/templates/list (both paged). Templates are skipped if unsupported.</summary>
+        public async Task<List<McpResource>> ListResourcesAsync(CancellationToken ct)
+        {
+            var list = new List<McpResource>();
+            foreach (var (method, key, uriKey, template) in new[]
+            {
+                ("resources/list", "resources", "uri", false),
+                ("resources/templates/list", "resourceTemplates", "uriTemplate", true)
+            })
+            {
+                string cursor = null;
+                try
+                {
+                    do
+                    {
+                        var p = new JObject();
+                        if (cursor != null) p["cursor"] = cursor;
+                        var res = await RequestAsync(method, p, TimeSpan.FromSeconds(30), ct);
+                        foreach (var r in (res[key] as JArray ?? new JArray()).OfType<JObject>())
+                            list.Add(new McpResource
+                            {
+                                Uri = (string)r[uriKey],
+                                Name = (string)r["name"] ?? (string)r["title"],
+                                Description = (string)r["description"],
+                                MimeType = (string)r["mimeType"],
+                                IsTemplate = template
+                            });
+                        cursor = (string)res["nextCursor"];
+                    } while (!string.IsNullOrEmpty(cursor));
+                }
+                catch (McpException) when (template)
+                {
+                    // Server has no templates.
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// resources/read as a tool-style result: text contents become text blocks and image blobs become
+        /// image blocks, so the agent shows and forwards pictures the same way as for tool results.
+        /// </summary>
+        public async Task<McpToolResult> ReadResourceAsToolResultAsync(string uri, CancellationToken ct)
+        {
+            var res = await RequestAsync("resources/read", new JObject { ["uri"] = uri }, TimeSpan.FromSeconds(Math.Max(30, Config.TimeoutSeconds)), ct);
+            var blocks = new JArray();
+            foreach (var c in (res["contents"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                var mime = (string)c["mimeType"] ?? "";
+                if (c["text"] != null)
+                    blocks.Add(new JObject { ["type"] = "text", ["text"] = (string)c["text"] });
+                else if (c["blob"] != null && mime.StartsWith("image/"))
+                    blocks.Add(new JObject { ["type"] = "image", ["data"] = (string)c["blob"], ["mimeType"] = mime });
+                else if (c["blob"] != null)
+                    blocks.Add(new JObject { ["type"] = "text", ["text"] = $"[binary resource {(string)c["uri"]} ({mime}) not shown]" });
+            }
+            var raw = new JObject { ["content"] = blocks };
+            return new McpToolResult { Raw = raw, Text = blocks.Count == 0 ? "(empty resource)" : ContentToText(raw) };
         }
 
         /// <summary>resources/read: returns the text of the first content entry (null if none).</summary>

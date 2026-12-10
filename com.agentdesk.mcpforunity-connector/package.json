@@ -1,12 +1,12 @@
 {
   "name": "com.agentdesk.mcpforunity-connector",
-  "version": "1.0.0",
-  "displayName": "AgentDesk Connector for MCP for Unity",
-  "description": "Adds AgentDesk to MCP for Unity's client list (Window > MCP for Unity), so MCP for Unity can write its server entry into AgentDesk's settings, exactly like it does for Claude Desktop. Requires MCP for Unity (com.coplaydev.unity-mcp) 10.x in the same project.",
+  "version": "1.1.0",
+  "displayName": "K-Link Connector for MCP for Unity",
+  "description": "Adds K-Link (formerly AgentDesk) to MCP for Unity's client list (Window > MCP for Unity), so MCP for Unity can write its server entry into K-Link's settings, exactly like it does for Claude Desktop. Requires MCP for Unity (com.coplaydev.unity-mcp) 10.x in the same project.",
   "unity": "6000.0",
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.1"
   },
-  "keywords": ["mcp", "agentdesk", "mcp-for-unity"],
-  "author": { "name": "AgentDesk" }
+  "keywords": ["mcp", "k-link", "agentdesk", "mcp-for-unity"],
+  "author": { "name": "K-Link" }
 }

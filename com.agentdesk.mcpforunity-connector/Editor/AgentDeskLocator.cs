@@ -31,20 +31,39 @@ namespace AgentDesk.McpForUnityConnector
         /// <summary>~/.agentdesk/location.json, written by AgentDesk.exe on startup.</summary>
         public static string LocationFile => Path.Combine(Home, ".agentdesk", "location.json");
 
-        /// <summary>Where a standard (non-portable) AgentDesk install keeps its settings.</summary>
+        /// <summary>Where a standard (non-portable) K-Link install keeps its settings.</summary>
         public static string DefaultSettingsPath
         {
             get
             {
-                string dir;
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                    dir = Path.Combine(Home, "AppData", "LocalLow", "AgentDesk", "AgentDesk");
-                else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-                    dir = Path.Combine(Home, "Library", "Application Support", "AgentDesk", "AgentDesk");
-                else
-                    dir = Path.Combine(Home, ".config", "unity3d", "AgentDesk", "AgentDesk");
-                return Path.Combine(dir, SettingsFileName);
+                var current = StandardSettingsPath("K-Link");
+                // Installs from before the rename (AgentDesk 1.2 and earlier) that haven't run as K-Link yet.
+                var legacy = StandardSettingsPath("AgentDesk");
+                return !File.Exists(current) && File.Exists(legacy) ? legacy : current;
             }
+        }
+
+        static string StandardSettingsPath(string appName)
+        {
+            string dir;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                dir = Path.Combine(Home, "AppData", "LocalLow", appName, appName);
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                dir = Path.Combine(Home, "Library", "Application Support", appName, appName);
+            else
+                dir = Path.Combine(Home, ".config", "unity3d", appName, appName);
+            return Path.Combine(dir, SettingsFileName);
+        }
+
+        /// <summary>The app's exe in a folder: K-Link.exe, or AgentDesk.exe from before the rename.</summary>
+        public static string FindExeIn(string folder)
+        {
+            foreach (var name in new[] { "K-Link.exe", "AgentDesk.exe" })
+            {
+                var p = Path.Combine(folder ?? "", name);
+                if (File.Exists(p)) return p;
+            }
+            return null;
         }
 
         public static string SettingsOverride
@@ -86,8 +105,7 @@ namespace AgentDesk.McpForUnityConnector
             var reported = (string)ReadLocation()?["exePath"];
             if (!string.IsNullOrWhiteSpace(reported) && File.Exists(reported)) return reported;
             // Portable install picked in the window: exe sits next to the settings file.
-            var nextToSettings = Path.Combine(Path.GetDirectoryName(ResolveSettingsPath()) ?? "", "AgentDesk.exe");
-            return File.Exists(nextToSettings) ? nextToSettings : null;
+            return FindExeIn(Path.GetDirectoryName(ResolveSettingsPath()));
         }
 
         /// <summary>True if AgentDesk has run on this machine or the user pointed us at it.</summary>
@@ -192,7 +210,7 @@ namespace AgentDesk.McpForUnityConnector
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"[AgentDesk Connector] Could not update {settingsPath}: {e.Message}");
+                Debug.LogWarning($"[K-Link Connector] Could not update {settingsPath}: {e.Message}");
             }
         }
 
@@ -201,7 +219,7 @@ namespace AgentDesk.McpForUnityConnector
             var exe = ResolveExePath();
             if (exe == null)
             {
-                message = "AgentDesk.exe not found. Start it once by hand, or choose its folder in Tools > AgentDesk Connector.";
+                message = "K-Link.exe not found. Start it once by hand, or choose its folder in Tools > K-Link Connector.";
                 return false;
             }
             try
@@ -212,7 +230,7 @@ namespace AgentDesk.McpForUnityConnector
             }
             catch (Exception e)
             {
-                message = "Could not launch AgentDesk: " + e.Message;
+                message = "Could not launch K-Link: " + e.Message;
                 return false;
             }
         }

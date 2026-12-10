@@ -575,3 +575,19 @@
 }
 
 .ad-json .unity-text-element { white-space: normal; }
+
+.ad-json-small .unity-base-text-field__input {
+    min-height: 56px;
+    -unity-text-align: upper-left;
+    white-space: normal;
+    font-size: 12px;
+}
+
+.ad-json-small .unity-text-element { white-space: normal; }
+
+.ad-root .ad-h3 {
+    font-size: 13px;
+    -unity-font-style: bold;
+    margin: 8px 0 2px 0;
+    -unity-text-align: middle-left;
+}

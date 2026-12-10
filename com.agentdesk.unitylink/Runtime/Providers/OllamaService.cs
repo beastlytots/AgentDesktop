@@ -82,7 +82,7 @@ namespace AgentDesk
             try
             {
                 Process.Start(new ProcessStartInfo(installerPath) { UseShellExecute = true });
-                message = "Ollama setup is open - finish it, then AgentDesk will detect Ollama.";
+                message = "Ollama setup is open - finish it, then " + AppInfo.Name + " will detect Ollama.";
                 return true;
             }
             catch (Exception e)

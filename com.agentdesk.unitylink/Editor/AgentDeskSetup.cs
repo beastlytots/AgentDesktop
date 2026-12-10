@@ -10,19 +10,19 @@ using UnityEngine;
 
 namespace AgentDesk.EditorTools
 {
-    /// <summary>Menu: Tools > AgentDesk. Creates the app scene, applies desktop player settings, builds the .exe.</summary>
+    /// <summary>Menu: Tools > K-Link. Creates the app scene, applies desktop player settings, builds the .exe.</summary>
     public static class AgentDeskSetup
     {
         public const string SceneFolder = "Assets/AgentDesk";
         public const string ScenePath = SceneFolder + "/AgentDesk.unity";
 
-        [MenuItem("Tools/AgentDesk/1. Create App Scene", priority = 1)]
+        [MenuItem("Tools/K-Link/1. Create App Scene", priority = 1)]
         public static void CreateScene()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             CreateSceneSilently();
-            EditorUtility.DisplayDialog("AgentDesk",
-                $"Scene created at {ScenePath} and added to Build Settings.\n\nPress Play to try the app in the Editor, or use Tools > AgentDesk > 3. Build Windows exe.",
+            EditorUtility.DisplayDialog(AppInfo.Name,
+                $"Scene created at {ScenePath} and added to Build Settings.\n\nPress Play to try the app in the Editor, or use Tools > K-Link > 3. Build Windows exe.",
                 "OK");
         }
 
@@ -37,7 +37,7 @@ namespace AgentDesk.EditorTools
             cam.cullingMask = 0;
             cam.tag = "MainCamera";
 
-            new GameObject("AgentDesk").AddComponent<AgentDeskApp>();
+            new GameObject(AppInfo.Name).AddComponent<AgentDeskApp>();
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             AssetDatabase.Refresh();
@@ -47,13 +47,13 @@ namespace AgentDesk.EditorTools
             EditorBuildSettings.scenes = scenes.ToArray();
         }
 
-        [MenuItem("Tools/AgentDesk/2. Apply Desktop Player Settings", priority = 2)]
+        [MenuItem("Tools/K-Link/2. Apply Desktop Player Settings", priority = 2)]
         public static void ApplyPlayerSettings()
         {
-            PlayerSettings.productName = "AgentDesk";
-            // Fixed company name => fixed data folder (%USERPROFILE%\AppData\LocalLow\AgentDesk\AgentDesk),
+            PlayerSettings.productName = AppInfo.Name;
+            // Fixed company name => fixed data folder (%USERPROFILE%\AppData\LocalLow\K-Link\K-Link),
             // which the MCP for Unity connector uses as its default location.
-            PlayerSettings.companyName = "AgentDesk";
+            PlayerSettings.companyName = AppInfo.Name;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 1400;
             PlayerSettings.defaultScreenHeight = 900;
@@ -74,16 +74,16 @@ namespace AgentDesk.EditorTools
             Debug.Log("[AgentDesk] Desktop player settings applied (windowed 1400x900, resizable, run in background, Mono, no stripping).");
         }
 
-        [MenuItem("Tools/AgentDesk/3. Build Windows exe", priority = 3)]
+        [MenuItem("Tools/K-Link/3. Build Windows exe", priority = 3)]
         public static void BuildInteractive()
         {
-            var folder = EditorUtility.SaveFolderPanel("Choose a folder for the AgentDesk build", Path.GetFullPath("Builds"), "AgentDesk");
+            var folder = EditorUtility.SaveFolderPanel("Choose a folder for the " + AppInfo.Name + " build", Path.GetFullPath("Builds"), AppInfo.ExeName);
             if (string.IsNullOrEmpty(folder)) return;
             var exe = Build(folder);
             if (exe != null) EditorUtility.RevealInFinder(exe);
         }
 
-        [MenuItem("Tools/AgentDesk/Open Settings Folder", priority = 20)]
+        [MenuItem("Tools/K-Link/Open Settings Folder", priority = 20)]
         public static void OpenSettingsFolder()
         {
             Directory.CreateDirectory(AppSettings.DataFolder);
@@ -98,7 +98,7 @@ namespace AgentDesk.EditorTools
         {
             var args = Environment.GetCommandLineArgs();
             var i = Array.IndexOf(args, "-agentdeskOut");
-            var folder = i >= 0 && i + 1 < args.Length ? args[i + 1] : Path.GetFullPath("Builds/AgentDesk");
+            var folder = i >= 0 && i + 1 < args.Length ? args[i + 1] : Path.GetFullPath("Builds/" + AppInfo.ExeName);
             var exe = Build(folder);
             if (Application.isBatchMode) EditorApplication.Exit(exe != null ? 0 : 1);
         }
@@ -109,7 +109,7 @@ namespace AgentDesk.EditorTools
             ApplyPlayerSettings();
 
             Directory.CreateDirectory(folder);
-            var exe = Path.Combine(folder, "AgentDesk.exe");
+            var exe = Path.Combine(folder, AppInfo.ExeName + ".exe");
             var options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },

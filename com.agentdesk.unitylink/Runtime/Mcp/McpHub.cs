@@ -115,18 +115,127 @@ namespace AgentDesk.Mcp
             RebuildToolMap();
         }
 
-        /// <summary>Tools for the model, names prefixed with their server.</summary>
-        public List<ToolSpec> GetToolSpecs()
+        // ------------------------------------------------------------------ built-in tools
+
+        /// <summary>Built-in tools the app adds itself (read-only, never need approval).</summary>
+        public const string BuiltInPrefix = "klink" + Separator;
+        public const string ListResourcesTool = BuiltInPrefix + "list_resources";
+        public const string ReadResourceTool = BuiltInPrefix + "read_resource";
+
+        public static bool IsBuiltIn(string exposedName) => exposedName != null && exposedName.StartsWith(BuiltInPrefix, StringComparison.Ordinal);
+
+        bool AnyResources => _clients.Values.Any(c => c.IsConnected && c.HasResources);
+
+        static IEnumerable<ToolSpec> BuiltInSpecs()
+        {
+            yield return new ToolSpec
+            {
+                Name = ListResourcesTool,
+                Description = "List the readable MCP resources: live Unity editor state, project info, scene, prefab, camera and test data. " +
+                              "Resources are cheap, read-only and up to date - read them to check the situation before using tools. " +
+                              "URIs with {placeholders} are templates: fill them in before reading.",
+                InputSchema = JObject.Parse(@"{""type"":""object"",""properties"":{""server"":{""type"":""string"",""description"":""Optional: only list this MCP server's resources""}}}")
+            };
+            yield return new ToolSpec
+            {
+                Name = ReadResourceTool,
+                Description = "Read an MCP resource by URI. Useful ones for MCP for Unity: mcpforunity://editor/state (is Unity compiling? ready for tools? why not?), " +
+                              "mcpforunity://project/info (project folder, Unity version, render pipeline, installed UI/input packages), mcpforunity://menu-items. " +
+                              "Call " + ListResourcesTool + " to see everything available.",
+                InputSchema = JObject.Parse(@"{""type"":""object"",""properties"":{""uri"":{""type"":""string"",""description"":""Resource URI, e.g. mcpforunity://editor/state""},""server"":{""type"":""string"",""description"":""Optional: MCP server name if several servers are connected""}},""required"":[""uri""]}")
+            };
+        }
+
+        /// <summary>
+        /// Tools for the model, names prefixed with their server. include(server, tool) can hide tools
+        /// (Settings tool filter, essentials-only providers). Resource tools are added when a server has resources.
+        /// </summary>
+        public List<ToolSpec> GetToolSpecs(Func<string, string, bool> include = null)
         {
             var list = new List<ToolSpec>();
             foreach (var kv in _toolMap)
             {
                 if (!_clients.TryGetValue(kv.Value.server, out var c) || !c.IsConnected) continue;
+                if (include != null && !include(kv.Value.server, kv.Value.tool)) continue;
                 var tool = c.Tools.FirstOrDefault(t => t.Name == kv.Value.tool);
                 if (tool == null) continue;
                 list.Add(new ToolSpec { Name = kv.Key, Description = tool.Description, InputSchema = tool.InputSchema });
             }
+            if (AnyResources) list.AddRange(BuiltInSpecs());
             return list;
+        }
+
+        /// <summary>Every connected server's tools (for the Settings tool filter).</summary>
+        public Dictionary<string, List<McpTool>> ToolsByServer() =>
+            _clients.Values.Where(c => c.IsConnected).ToDictionary(c => c.Name, c => c.Tools.ToList());
+
+        /// <summary>True if this server has a tool with that name (e.g. "read_console" means MCP for Unity).</summary>
+        public bool ServerHasTool(string server, string tool) =>
+            _clients.TryGetValue(server, out var c) && c.IsConnected && c.Tools.Any(t => t.Name == tool);
+
+        /// <summary>Calls a tool on a specific server directly (used by the app itself, e.g. the compile check).</summary>
+        public async Task<McpToolResult> CallOnServerAsync(string server, string tool, JObject args, CancellationToken ct)
+        {
+            if (!_clients.TryGetValue(server, out var client) || !client.IsConnected)
+                return new McpToolResult { IsError = true, Text = $"MCP server '{server}' is not connected." };
+            return await client.CallToolAsync(tool, args ?? new JObject(), ct);
+        }
+
+        /// <summary>Reads a resource from a specific server.</summary>
+        public async Task<McpToolResult> ReadResourceOnServerAsync(string server, string uri, CancellationToken ct)
+        {
+            if (!_clients.TryGetValue(server, out var client) || !client.IsConnected)
+                return new McpToolResult { IsError = true, Text = $"MCP server '{server}' is not connected." };
+            return await client.ReadResourceAsToolResultAsync(uri, ct);
+        }
+
+        readonly Dictionary<string, List<McpResource>> _resourceCache = new Dictionary<string, List<McpResource>>();
+
+        async Task<McpToolResult> CallBuiltInAsync(string name, JObject args, CancellationToken ct)
+        {
+            var only = (string)args?["server"];
+            var servers = _clients.Values.Where(c => c.IsConnected && c.HasResources && (string.IsNullOrEmpty(only) || c.Name == only)).ToList();
+            if (servers.Count == 0)
+                return new McpToolResult { IsError = true, Text = string.IsNullOrEmpty(only) ? "No connected MCP server offers resources." : $"MCP server '{only}' is not connected or has no resources." };
+
+            if (name == ListResourcesTool)
+            {
+                var sb = new StringBuilder();
+                foreach (var c in servers)
+                {
+                    List<McpResource> res;
+                    try { res = await c.ListResourcesAsync(ct); _resourceCache[c.Name] = res; }
+                    catch (Exception e) when (!(e is OperationCanceledException)) { sb.AppendLine($"## {c.Name}: could not list resources ({e.Message})"); continue; }
+                    sb.AppendLine($"## Server '{c.Name}' ({res.Count} resources)");
+                    foreach (var r in res.OrderBy(r => r.IsTemplate).ThenBy(r => r.Uri))
+                    {
+                        var desc = (r.Description ?? r.Name ?? "").Split('\n')[0].Trim();
+                        if (desc.Length > 160) desc = desc.Substring(0, 160) + "...";
+                        sb.AppendLine($"- {r.Uri}{(r.IsTemplate ? " (template)" : "")}{(desc.Length > 0 ? " - " + desc : "")}");
+                    }
+                    sb.AppendLine();
+                }
+                return new McpToolResult { Text = sb.ToString().TrimEnd() };
+            }
+
+            if (name == ReadResourceTool)
+            {
+                var uri = ((string)args?["uri"] ?? "").Trim();
+                if (uri.Length == 0) return new McpToolResult { IsError = true, Text = "Missing \"uri\"." };
+
+                // Prefer the server that listed this URI (or a matching template); otherwise try each one.
+                var ordered = servers.OrderByDescending(c => _resourceCache.TryGetValue(c.Name, out var rs) && rs.Any(r =>
+                    r.Uri == uri || (r.IsTemplate && r.Uri != null && r.Uri.IndexOf('{') > 0 && uri.StartsWith(r.Uri.Substring(0, r.Uri.IndexOf('{')), StringComparison.Ordinal)))).ToList();
+                Exception last = null;
+                foreach (var c in ordered)
+                {
+                    try { return await c.ReadResourceAsToolResultAsync(uri, ct); }
+                    catch (Exception e) when (!(e is OperationCanceledException)) { last = e; }
+                }
+                return new McpToolResult { IsError = true, Text = $"Could not read {uri}: {last?.Message}. Call {ListResourcesTool} to see valid URIs." };
+            }
+
+            return new McpToolResult { IsError = true, Text = $"Unknown built-in tool '{name}'." };
         }
 
         /// <summary>Extra guidance servers send during initialize (MCP "instructions").</summary>
@@ -151,6 +260,7 @@ namespace AgentDesk.Mcp
 
         public async Task<McpToolResult> CallAsync(string exposedName, JObject args, CancellationToken ct)
         {
+            if (IsBuiltIn(exposedName)) return await CallBuiltInAsync(exposedName, args, ct);
             if (!TryResolve(exposedName, out var server, out var tool))
                 return new McpToolResult { IsError = true, Text = $"Unknown tool '{exposedName}'. Available: {string.Join(", ", _toolMap.Keys)}" };
             if (!_clients.TryGetValue(server, out var client) || !client.IsConnected)
@@ -242,6 +352,7 @@ namespace AgentDesk.Mcp
             _clients.Clear();
             _status.Clear();
             _projectRoots.Clear();
+            _resourceCache.Clear();
             _toolMap.Clear();
         }
 

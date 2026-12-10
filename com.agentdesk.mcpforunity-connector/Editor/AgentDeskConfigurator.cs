@@ -6,7 +6,7 @@ using MCPForUnity.Editor.Models;
 namespace AgentDesk.McpForUnityConnector
 {
     /// <summary>
-    /// Registers "AgentDesk" as a client in MCP for Unity (Window > MCP for Unity > Clients).
+    /// Registers "K-Link" as a client in MCP for Unity (Window > MCP for Unity > Clients).
     /// MCP for Unity discovers this class automatically (TypeCache) and treats it like Claude Desktop:
     /// Configure writes the "unityMCP" entry under "mcpServers" in agentdesk_settings.json,
     /// keeping AgentDesk's other settings, and keeps the server version in sync with the plugin.
@@ -14,7 +14,7 @@ namespace AgentDesk.McpForUnityConnector
     /// </summary>
     public class AgentDeskConfigurator : JsonFileMcpConfigurator
     {
-        public const string ClientName = "AgentDesk";
+        public const string ClientName = "K-Link";
 
         public AgentDeskConfigurator() : base(new McpClient
         {
@@ -40,10 +40,10 @@ namespace AgentDesk.McpForUnityConnector
 
         public override IList<string> GetInstallationSteps() => new List<string>
         {
-            "Run AgentDesk.exe once (it records where its settings live), or pick its folder in Tools > AgentDesk Connector",
-            "Click Configure for AgentDesk here",
-            "AgentDesk reloads its MCP servers automatically - the sidebar shows unityMCP with a green dot",
-            "Optional: Tools > AgentDesk Connector > 'Pin AgentDesk to this project' when several Editors are open"
+            "Run K-Link.exe once (it records where its settings live), or pick its folder in Tools > K-Link Connector",
+            "Click Configure for K-Link here",
+            "K-Link reloads its MCP servers automatically - the sidebar shows unityMCP with a green dot",
+            "Optional: Tools > K-Link Connector > 'Pin K-Link to this project' when several Editors are open"
         };
 
         static readonly ConfiguredTransport[] Transports = { ConfiguredTransport.Stdio, ConfiguredTransport.Http };
