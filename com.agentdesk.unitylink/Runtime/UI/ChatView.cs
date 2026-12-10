@@ -15,7 +15,12 @@ namespace AgentDesk.UI
         readonly Dictionary<ChatMessage, MessageView> _views = new Dictionary<ChatMessage, MessageView>();
         readonly Dictionary<string, ToolCard> _cards = new Dictionary<string, ToolCard>();
         readonly List<TaskCompletionSource<ToolApproval>> _pendingApprovals = new List<TaskCompletionSource<ToolApproval>>();
+        readonly ImageCache _images = new ImageCache();
         bool _scrollQueued;
+
+        /// <summary>Raised when the user clicks a picture in the chat (the app shows it full size).</summary>
+        public event System.Action<ChatImage, Texture2D> ImageClicked;
+        public ImageCache Images => _images;
 
         public ChatView()
         {
@@ -25,6 +30,12 @@ namespace AgentDesk.UI
             _thread = new VisualElement();
             _thread.AddToClassList("ad-thread");
             Scroll.Add(_thread);
+            // A fixed basis lets the list shrink to the space left by the header and composer instead of
+            // growing with its content and pushing the input box off screen.
+            Scroll.style.flexGrow = 1;
+            Scroll.style.flexShrink = 1;
+            Scroll.style.flexBasis = 0;
+            Scroll.style.minHeight = 0;
         }
 
         public void Clear()
@@ -33,6 +44,7 @@ namespace AgentDesk.UI
             _thread.Clear();
             _views.Clear();
             _cards.Clear();
+            _images.Clear();
         }
 
         public void ShowEmptyState(string providerName, int toolCount)
@@ -69,13 +81,14 @@ namespace AgentDesk.UI
                     var bubble = new VisualElement();
                     bubble.AddToClassList("ad-msg");
                     bubble.AddToClassList("ad-msg-user");
-                    bubble.Add(MarkdownLite.Plain(m.Content, "ad-text"));
+                    if (m.HasImages) bubble.Add(ImageStrip(m.Images, 220f));
+                    if (!string.IsNullOrEmpty(m.Content)) bubble.Add(MarkdownLite.Plain(m.Content, "ad-text"));
                     _thread.Add(bubble);
                     break;
                 }
                 case ChatRole.Assistant:
                 {
-                    var v = new MessageView(m);
+                    var v = new MessageView(m, this);
                     _views[m] = v;
                     _thread.Add(v.Root);
                     break;
@@ -85,11 +98,13 @@ namespace AgentDesk.UI
                     if (m.ToolCallId != null && _cards.TryGetValue(m.ToolCallId, out var card))
                     {
                         card.SetResult(m.Content, m.IsError);
+                        if (m.HasImages) card.SetImages(ImageStrip(m.Images, 320f));
                     }
                     else
                     {
                         var orphan = new ToolCard(new ToolCall { Id = m.ToolCallId, Name = m.ToolName ?? "tool" });
                         orphan.SetResult(m.Content, m.IsError);
+                        if (m.HasImages) orphan.SetImages(ImageStrip(m.Images, 320f));
                         _thread.Add(orphan.Root);
                     }
                     break;
@@ -160,6 +175,53 @@ namespace AgentDesk.UI
             }).StartingIn(16);
         }
 
+        // ------------------------------------------------------------------ images
+
+        /// <summary>A wrapping row of pictures, each scaled to fit maxHeight; click to enlarge.</summary>
+        public VisualElement ImageStrip(List<ChatImage> images, float maxHeight)
+        {
+            var strip = new VisualElement();
+            strip.AddToClassList("ad-image-strip");
+            foreach (var img in images) strip.Add(ImageTile(img, maxHeight));
+            return strip;
+        }
+
+        VisualElement ImageTile(ChatImage img, float maxHeight)
+        {
+            var tile = new VisualElement();
+            tile.AddToClassList("ad-image-tile");
+            var tex = _images.Get(img);
+            if (tex != null)
+            {
+                var pic = new Image { image = tex, scaleMode = ScaleMode.ScaleToFit };
+                pic.AddToClassList("ad-image");
+                float h = Mathf.Min(maxHeight, tex.height);
+                pic.style.height = h;
+                pic.style.width = h * tex.width / Mathf.Max(1f, tex.height);
+                pic.tooltip = "Click to view full size";
+                pic.RegisterCallback<ClickEvent>(_ => ImageClicked?.Invoke(img, tex));
+                tile.Add(pic);
+            }
+            else
+            {
+                var missing = new Label(ImageStore.Exists(img) ? $"[{img.MimeType} - no preview]" : "[image no longer on disk]");
+                missing.AddToClassList("ad-image-missing");
+                missing.RegisterCallback<ClickEvent>(_ => ImageClicked?.Invoke(img, null));
+                tile.Add(missing);
+            }
+            var caption = new Label(Caption(img));
+            caption.AddToClassList("ad-image-caption");
+            tile.Add(caption);
+            return tile;
+        }
+
+        static string Caption(ChatImage img)
+        {
+            var size = img.Width > 0 ? $"  {img.Width}x{img.Height}" : "";
+            var where = img.Source == "project" ? "  (in project)" : img.Source == "model" ? "  (generated)" : "";
+            return MarkdownLite.Escape((img.Name ?? "image") + size + where);
+        }
+
         // ------------------------------------------------------------------ views
 
         class MessageView
@@ -167,6 +229,8 @@ namespace AgentDesk.UI
             public readonly VisualElement Root;
             public readonly VisualElement Tools;
             readonly ChatMessage _m;
+            readonly ChatView _owner;
+            readonly VisualElement _pictures;
             readonly Foldout _thinking;
             readonly Label _thinkingText;
             readonly VisualElement _body;
@@ -174,9 +238,10 @@ namespace AgentDesk.UI
             readonly IVisualElementScheduledItem _throttle;
             bool _dirty;
 
-            public MessageView(ChatMessage m)
+            public MessageView(ChatMessage m, ChatView owner)
             {
                 _m = m;
+                _owner = owner;
                 Root = new VisualElement();
                 Root.AddToClassList("ad-msg");
                 Root.AddToClassList("ad-msg-assistant");
@@ -186,9 +251,7 @@ namespace AgentDesk.UI
                 var role = new Label("Assistant");
                 role.AddToClassList("ad-role");
                 header.Add(role);
-                var copy = new Button(() => GUIUtility.systemCopyBuffer = _m.Content ?? "") { text = "Copy" };
-                copy.AddToClassList("ad-btn-small");
-                header.Add(copy);
+                header.Add(MarkdownLite.CopyButton(() => _m.Content ?? ""));
                 Root.Add(header);
 
                 _thinking = new Foldout { text = "Thinking", value = false };
@@ -202,6 +265,9 @@ namespace AgentDesk.UI
                 Root.Add(_body);
                 _streaming = MarkdownLite.Plain("", "ad-text");
                 _body.Add(_streaming);
+
+                _pictures = new VisualElement();
+                Root.Add(_pictures);
 
                 Tools = new VisualElement();
                 Root.Add(Tools);
@@ -227,6 +293,8 @@ namespace AgentDesk.UI
                     }
                     if (string.IsNullOrWhiteSpace(_m.Content)) _body.style.display = DisplayStyle.None;
                     else _body.style.display = DisplayStyle.Flex;
+                    _pictures.Clear();
+                    if (_m.HasImages) _pictures.Add(_owner.ImageStrip(_m.Images, 360f));
                 }
                 else
                 {
@@ -259,6 +327,8 @@ namespace AgentDesk.UI
             readonly Foldout _details;
             readonly Label _result;
             readonly VisualElement _approval;
+            readonly VisualElement _pictures;
+            string _resultText = "";
             System.Action<ToolApproval> _onDecision;
 
             public ToolCard(ToolCall call)
@@ -279,12 +349,30 @@ namespace AgentDesk.UI
 
                 _details = new Foldout { text = "Details", value = false };
                 _details.AddToClassList("ad-tool-details");
-                _details.Add(MarkdownLite.Plain("Arguments", "ad-muted"));
-                _details.Add(MarkdownLite.Plain(MarkdownLite.Clip(PrettyJson(call.ArgumentsJson), 6000), "ad-code"));
-                _details.Add(MarkdownLite.Plain("Result", "ad-muted"));
+                var argsText = PrettyJson(call.ArgumentsJson);
+                var argsRow = new VisualElement();
+                argsRow.AddToClassList("ad-row");
+                var argsTitle = MarkdownLite.Plain("Arguments", "ad-muted");
+                argsTitle.AddToClassList("ad-grow");
+                argsRow.Add(argsTitle);
+                argsRow.Add(MarkdownLite.CopyButton(() => argsText));
+                _details.Add(argsRow);
+                _details.Add(CodeLabel(MarkdownLite.Clip(argsText, 6000)));
+
+                var resRow = new VisualElement();
+                resRow.AddToClassList("ad-row");
+                var resTitle = MarkdownLite.Plain("Result", "ad-muted");
+                resTitle.AddToClassList("ad-grow");
+                resRow.Add(resTitle);
+                resRow.Add(MarkdownLite.CopyButton(() => _resultText));
+                _details.Add(resRow);
                 _result = MarkdownLite.Plain("(pending)", "ad-code");
                 _details.Add(_result);
                 Root.Add(_details);
+
+                // Screenshots and other pictures stay visible even while Details is collapsed.
+                _pictures = new VisualElement();
+                Root.Add(_pictures);
 
                 _approval = new VisualElement();
                 _approval.AddToClassList("ad-approval");
@@ -341,9 +429,28 @@ namespace AgentDesk.UI
                 }
             }
 
+            public void SetImages(VisualElement strip)
+            {
+                _pictures.Clear();
+                _pictures.Add(strip);
+            }
+
+            /// <summary>JSON/code shown with syntax colours (falls back to plain text).</summary>
+            static Label CodeLabel(string text)
+            {
+                var rich = CodeHighlighter.Highlight(text, "json");
+                var l = rich != null ? MarkdownLite.Text(rich, "ad-code") : MarkdownLite.Plain(text, "ad-code");
+                return l;
+            }
+
             public void SetResult(string text, bool isError)
             {
-                _result.text = MarkdownLite.Clip(text, 8000);
+                _resultText = text ?? "";
+                var shown = MarkdownLite.Clip(PrettyJsonIfJson(_resultText), 8000);
+                var t = shown.TrimStart();
+                var rich = !isError && (t.StartsWith("{") || t.StartsWith("[")) ? CodeHighlighter.Highlight(shown, "json") : null;
+                _result.enableRichText = rich != null;
+                _result.text = rich ?? shown;
                 if (_state.text == "" || _state.text == "running..." || _state.text == "needs approval")
                     SetState(isError ? ToolRunState.Error : ToolRunState.Done);
                 if (isError) _result.AddToClassList("ad-error");
@@ -354,6 +461,14 @@ namespace AgentDesk.UI
                 if (string.IsNullOrEmpty(exposed)) return "tool";
                 var i = exposed.IndexOf(Mcp.McpHub.Separator, System.StringComparison.Ordinal);
                 return i < 0 ? exposed : $"{exposed.Substring(i + Mcp.McpHub.Separator.Length)}   ({exposed.Substring(0, i)})";
+            }
+
+            static string PrettyJsonIfJson(string text)
+            {
+                var t = (text ?? "").Trim();
+                if (t.Length == 0 || t.Length > 200000 || !(t.StartsWith("{") || t.StartsWith("["))) return text;
+                try { return JToken.Parse(t).ToString(Formatting.Indented); }
+                catch (JsonException) { return text; }
             }
 
             static string PrettyJson(string json)

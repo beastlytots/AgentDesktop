@@ -158,6 +158,39 @@ namespace AgentDesk.Mcp
             return await client.CallToolAsync(tool, args, ct);
         }
 
+        // ------------------------------------------------------------------ Unity project folder
+
+        readonly Dictionary<string, string> _projectRoots = new Dictionary<string, string>();
+
+        /// <summary>
+        /// Folders of the Unity projects behind the connected servers, read from MCP for Unity's
+        /// "mcpforunity://project/info" resource. Used to show images tools save as "Assets/...png".
+        /// </summary>
+        public async Task<List<string>> GetProjectRootsAsync(CancellationToken ct)
+        {
+            foreach (var c in _clients.Values.Where(c => c.IsConnected && c.HasResources).ToList())
+            {
+                if (_projectRoots.ContainsKey(c.Name)) continue;
+                try
+                {
+                    var text = await c.ReadResourceTextAsync("mcpforunity://project/info", TimeSpan.FromSeconds(10), ct);
+                    if (string.IsNullOrWhiteSpace(text)) continue;
+                    var tok = JToken.Parse(text);
+                    var root = tok.SelectTokens("$..projectRoot").Select(t => (string)t).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+                    if (root == null) continue;
+                    root = root.Replace('/', System.IO.Path.DirectorySeparatorChar).TrimEnd(System.IO.Path.DirectorySeparatorChar);
+                    if (string.Equals(System.IO.Path.GetFileName(root), "Assets", StringComparison.OrdinalIgnoreCase))
+                        root = System.IO.Path.GetDirectoryName(root);
+                    _projectRoots[c.Name] = root;
+                }
+                catch (Exception e) when (!(e is OperationCanceledException) || !ct.IsCancellationRequested)
+                {
+                    // Not MCP for Unity, or Unity isn't attached yet: try again next time.
+                }
+            }
+            return _projectRoots.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         void RebuildToolMap()
         {
             _toolMap.Clear();
@@ -208,6 +241,7 @@ namespace AgentDesk.Mcp
             }
             _clients.Clear();
             _status.Clear();
+            _projectRoots.Clear();
             _toolMap.Clear();
         }
 

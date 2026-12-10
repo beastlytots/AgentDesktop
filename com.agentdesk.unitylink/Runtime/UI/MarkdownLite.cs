@@ -118,15 +118,44 @@ namespace AgentDesk.UI
             var header = new VisualElement();
             header.AddToClassList("ad-codeblock-header");
             var langLabel = new Label(string.IsNullOrEmpty(lang) ? "code" : lang);
-            langLabel.AddToClassList("ad-muted");
+            langLabel.AddToClassList("ad-code-lang");
             header.Add(langLabel);
-            var copy = new Button(() => GUIUtility.systemCopyBuffer = code) { text = "Copy" };
-            copy.AddToClassList("ad-btn-small");
-            header.Add(copy);
+            var lines = string.IsNullOrEmpty(code) ? 0 : code.Split('\n').Length;
+            var info = new Label(lines == 1 ? "1 line" : $"{lines} lines");
+            info.AddToClassList("ad-code-lang");
+            info.AddToClassList("ad-grow");
+            header.Add(info);
+            header.Add(CopyButton(() => code, "Copy code"));
             box.Add(header);
 
-            box.Add(Plain(Clip(code, 15000), "ad-code"));
+            // Long lines scroll sideways instead of wrapping, like an editor.
+            var scroll = new ScrollView(ScrollViewMode.Horizontal);
+            scroll.AddToClassList("ad-code-scroll");
+            scroll.horizontalScrollerVisibility = ScrollerVisibility.Auto;
+            scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+
+            var clipped = Clip(code, 15000);
+            var rich = clipped.Length == (code ?? "").Length ? CodeHighlighter.Highlight(clipped, lang) : null;
+            var label = rich != null ? Text(rich, "ad-code-hl") : Plain(clipped, "ad-code-hl");
+            label.style.whiteSpace = WhiteSpace.Pre;
+            scroll.Add(label);
+            box.Add(scroll);
             return box;
+        }
+
+        /// <summary>A small button that copies text to the clipboard and briefly says "Copied".</summary>
+        public static Button CopyButton(System.Func<string> getText, string caption = "Copy")
+        {
+            Button b = null;
+            b = new Button(() =>
+            {
+                GUIUtility.systemCopyBuffer = getText() ?? "";
+                b.text = "Copied";
+                b.AddToClassList("ad-btn-copied");
+                b.schedule.Execute(() => { b.text = caption; b.RemoveFromClassList("ad-btn-copied"); }).StartingIn(1300);
+            }) { text = caption, tooltip = "Copy to clipboard" };
+            b.AddToClassList("ad-btn-small");
+            return b;
         }
 
         /// <summary>UI Toolkit text meshes have a vertex limit; keep single labels reasonable.</summary>

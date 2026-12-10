@@ -48,8 +48,26 @@ namespace AgentDesk
         public string ToolName;
         public bool IsError;
         public DateTime Timestamp = DateTime.Now;
+        /// <summary>Pictures on this message: user attachments, tool screenshots, model-generated images.</summary>
+        public List<ChatImage> Images;
+        /// <summary>
+        /// Opaque provider output replayed verbatim on the next request (OpenAI Responses reasoning items,
+        /// which carry the model's encrypted chain of thought between tool calls).
+        /// </summary>
+        public JArray ProviderItems;
+        /// <summary>Which provider wrote ProviderItems (only that provider kind replays them).</summary>
+        public string ProviderItemsSource;
 
         [JsonIgnore] public bool HasToolCalls => ToolCalls != null && ToolCalls.Count > 0;
+        [JsonIgnore] public bool HasImages => Images != null && Images.Count > 0;
+
+        /// <summary>Copy that shares everything except the image list (used to trim images per request).</summary>
+        public ChatMessage WithImages(List<ChatImage> images)
+        {
+            var c = (ChatMessage)MemberwiseClone();
+            c.Images = images;
+            return c;
+        }
 
         public static ChatMessage User(string text) => new ChatMessage { Role = ChatRole.User, Content = text };
         public static ChatMessage Assistant(string text) => new ChatMessage { Role = ChatRole.Assistant, Content = text };
@@ -61,6 +79,24 @@ namespace AgentDesk
             ToolName = call.Name,
             IsError = isError
         };
+    }
+
+    /// <summary>An image stored on disk and referenced by a message.</summary>
+    [Serializable]
+    public class ChatImage
+    {
+        public string Id = Ids.New("img_");
+        /// <summary>File name inside the app's images folder, or an absolute path (e.g. a file in the Unity project).</summary>
+        public string File;
+        public string MimeType = "image/png";
+        /// <summary>Shown under the picture: file name, tool name...</summary>
+        public string Name;
+        /// <summary>user, tool, model or project.</summary>
+        public string Source = "user";
+        /// <summary>False for display-only pictures (e.g. images found on disk from a tool's output).</summary>
+        public bool SendToModel = true;
+        public int Width;
+        public int Height;
     }
 
     /// <summary>A tool the model may call. InputSchema is a JSON Schema object.</summary>
@@ -86,6 +122,10 @@ namespace AgentDesk
         public string FinishReason;
         public int InputTokens;
         public int OutputTokens;
+        /// <summary>Images the model produced (e.g. Gemini image models).</summary>
+        public List<ChatImage> Images = new List<ChatImage>();
+        public JArray ProviderItems;
+        public string ProviderItemsSource;
     }
 
     /// <summary>Callbacks fired while a response streams in. Invoked on the Unity main thread.</summary>

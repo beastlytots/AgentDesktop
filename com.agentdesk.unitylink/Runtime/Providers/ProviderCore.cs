@@ -26,6 +26,7 @@ namespace AgentDesk
             {
                 ProviderKind.Gemini => new GeminiProvider(cfg),
                 ProviderKind.Ollama => new OllamaProvider(cfg),
+                ProviderKind.OpenAIResponses => new OpenAIResponsesProvider(cfg),
                 _ => new OpenAICompatibleProvider(cfg),
             };
 
@@ -51,6 +52,13 @@ namespace AgentDesk
             var copy = PromptedToolsProvider.FlattenToolHistory(request, includeToolInstructions: false);
             return _inner.CompleteAsync(copy, stream, ct);
         }
+    }
+
+    /// <summary>Shared wording for images in requests.</summary>
+    internal static class ImageNote
+    {
+        public const string ToolImages = "Images returned by the tool call(s) above:";
+        public static string Missing(ChatImage img) => $"[image {img?.Name ?? ""} is no longer on disk]";
     }
 
     internal static class Http

@@ -13,7 +13,7 @@
 **/Tests~/Harness/requests.log
 
 # AgentDesk runtime data - can contain API keys and chat history, never commit
-agentdesk_settings.json
+agentdesk_settings*.json
 conversations/
 
 # Editors / OS

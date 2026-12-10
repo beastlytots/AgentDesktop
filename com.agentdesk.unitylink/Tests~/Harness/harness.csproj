@@ -16,5 +16,6 @@
     <Compile Include="../../Runtime/Core/*.cs;../../Runtime/Providers/*.cs;../../Runtime/Mcp/McpTransports.cs;../../Runtime/Mcp/McpClient.cs;Program.cs" />
     <Reference Include="Newtonsoft.Json"><HintPath>$(NewtonsoftDll)</HintPath></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditorDir)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(UnityEditorDir)/Data/Managed/UnityEngine/UnityEngine.ImageConversionModule.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

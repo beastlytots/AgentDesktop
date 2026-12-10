@@ -10,7 +10,36 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         open(sys.argv[2],"a").write(self.path+" "+json.dumps({"auth":self.headers.get("Authorization"),"goog":self.headers.get("x-goog-api-key"),"body":body})+"\n")
-        if self.path.endswith("/chat/completions"):
+        if self.path.endswith("/chat/completions") and body.get("model") == "vision":
+            user=body["messages"][-1]["content"]
+            seen=isinstance(user,list) and any(p.get("type")=="image_url" and p["image_url"]["url"].startswith("data:image/png;base64,") for p in user)
+            self.sse([{"choices":[{"delta":{"content":"saw image" if seen else "no image"},"finish_reason":"stop"}]},"[DONE]"])
+        elif self.path.endswith("/responses"):
+            items=body["input"]
+            if any(i.get("type")=="function_call_output" for i in items):
+                # Second turn: the encrypted reasoning item must come back, without its id.
+                r=[i for i in items if i.get("type")=="reasoning"]
+                ok=len(r)==1 and r[0].get("encrypted_content")=="ENC" and "id" not in r[0]
+                self.sse([{"type":"response.output_text.delta","delta":"Done." if ok else "MISSING-REASONING"},
+                          {"type":"response.output_item.done","item":{"id":"msg_2","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done." if ok else "MISSING-REASONING","annotations":[]}]}},
+                          {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":70,"output_tokens":2}}}])
+                return
+            user=[i for i in items if i.get("role")=="user"][-1]["content"]
+            img=isinstance(user,list) and any(p.get("type")=="input_image" and p["image_url"].startswith("data:image/png;base64,") for p in user)
+            dev=items[0].get("role")=="developer"
+            okreq=img and dev and body.get("store") is False and body["reasoning"]["effort"]=="high" and "temperature" not in body and body["tools"][0]["type"]=="function"
+            if not okreq:
+                self.send_response(400); self.send_header("Content-Type","application/json"); self.end_headers()
+                self.wfile.write(json.dumps({"error":{"message":"bad request shape"}}).encode()); return
+            self.sse([
+              {"type":"response.reasoning_summary_text.delta","delta":"Plan: look "},
+              {"type":"response.reasoning_summary_text.delta","delta":"at the scene."},
+              {"type":"response.output_item.done","item":{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"Plan: look at the scene."}],"encrypted_content":"ENC"}},
+              {"type":"response.output_text.delta","delta":"Looking."},
+              {"type":"response.output_item.done","item":{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Looking.","annotations":[]}]}},
+              {"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_R","name":"unityMCP__manage_scene","arguments":"{\"action\":\"get_hierarchy\"}"}},
+              {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":400,"output_tokens":30}}}])
+        elif self.path.endswith("/chat/completions"):
             has_tool_result=any(m["role"]=="tool" for m in body["messages"])
             if has_tool_result:
                 self.sse([{"choices":[{"delta":{"content":"Scene has "}}]},{"choices":[{"delta":{"content":"**2** objects."},"finish_reason":"stop"}]},{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":7}},"[DONE]"])
@@ -31,8 +60,7 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/api/chat":
             def nd(lines, code=200):
                 self.send_response(code); self.send_header("Content-Type","application/x-ndjson"); self.end_headers()
-                for l in lines: self.wfile.write((json.dumps(l)+"
-").encode()); self.wfile.flush()
+                for l in lines: self.wfile.write((json.dumps(l)+"\n").encode()); self.wfile.flush()
             if body["model"] == "notools" and body.get("tools"):
                 nd([{"error":"registry.ollama.ai/library/notools:latest does not support tools"}], 400); return
             if body["model"] == "notools":

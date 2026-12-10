@@ -18,6 +18,10 @@ namespace AgentDesk.UI
         public readonly VisualElement Root;
         readonly Action<AppSettings> _onSave;
         AppSettings _work;
+        string _snapshot;
+        string _mcpOriginal;
+        Button _cancelButton;
+        bool _confirmDiscard;
         VisualElement _providerList;
         TextField _mcpJson;
         Label _mcpError;
@@ -30,7 +34,8 @@ namespace AgentDesk.UI
         Label _pullStatus;
         CancellationTokenSource _pullCts;
 
-        static readonly string[] PresetNames = { "Poolside Laguna", "Gemma 4 (Ollama, local)", "Ollama (any installed model)", "Gemma (Google AI Studio)", "Custom OpenAI-compatible" };
+        static readonly string[] PresetNames = { "Poolside Laguna", "Gemma 4 (Ollama, local)", "Ollama (any installed model)", "Gemma (Google AI Studio)", "ChatGPT (OpenAI API)", "Codex (OpenAI API)", "Custom OpenAI-compatible" };
+        static readonly string[] ReasoningEfforts = { "(off)", "none", "minimal", "low", "medium", "high", "xhigh" };
         static readonly string[] SuggestedOllamaModels = { "gemma4", "gemma3:4b", "gemma3:12b", "gemma3:27b", "qwen3:8b" };
 
         public SettingsView(Action<AppSettings> onSave)
@@ -47,7 +52,48 @@ namespace AgentDesk.UI
         {
             _work = current.Clone();
             Build();
+            _snapshot = Snapshot();
+            _mcpOriginal = _mcpJson.value;
+            _confirmDiscard = false;
             Root.style.display = DisplayStyle.Flex;
+        }
+
+        string Snapshot() => JsonConvert.SerializeObject(_work, AgentJson.Compact);
+
+        /// <summary>True while the dialog is open with edits that haven't been saved.</summary>
+        public bool HasUnsavedChanges => IsOpen && _work != null && (Snapshot() != _snapshot || _mcpJson.value != _mcpOriginal);
+
+        /// <summary>
+        /// The edited settings if they are valid, for saving when the app quits with this dialog still open
+        /// (so provider changes aren't lost just because Save wasn't pressed). Null if invalid.
+        /// </summary>
+        public AppSettings CollectValidEdits()
+        {
+            if (_work == null) return null;
+            try
+            {
+                var copy = _work.Clone();
+                copy.McpServers = ParseMcp(_mcpJson.value);
+                copy.Normalize();
+                return copy.Providers.Count > 0 ? copy : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        void Cancel()
+        {
+            if (HasUnsavedChanges && !_confirmDiscard)
+            {
+                _confirmDiscard = true;
+                _cancelButton.text = "Discard changes";
+                _cancelButton.AddToClassList("ad-btn-danger");
+                _mcpError.text = "You have unsaved changes. Press \"Save & reconnect\" to keep them, or \"Discard changes\" to throw them away.";
+                return;
+            }
+            Close();
         }
 
         public void Close() => Root.style.display = DisplayStyle.None;
@@ -87,6 +133,8 @@ namespace AgentDesk.UI
                     case 1: p = Presets.GemmaOllama(); break;
                     case 2: p = Presets.Ollama("gemma4"); p.BaseUrl = _work.OllamaUrl; break;
                     case 3: p = Presets.GemmaGoogle(); break;
+                    case 4: p = Presets.ChatGPT(); break;
+                    case 5: p = Presets.Codex(); break;
                     default: p = Presets.CustomOpenAI(); break;
                 }
                 if (_work.Providers.Any(x => x.Id == p.Id)) p.Id = Ids.New("p_");
@@ -119,6 +167,11 @@ namespace AgentDesk.UI
             mcpRow.Add(Btn("Add MCP for Unity (HTTP)", "ad-btn", () => AddMcp("unityMCP", Presets.UnityMcpHttp())));
             scroll.Add(mcpRow);
 
+            var certs = new Toggle("uvx servers use the Windows certificate store (--system-certs)") { value = _work.UvSystemCerts };
+            certs.tooltip = "Adds --system-certs to every uvx command when settings are saved or loaded. Fixes certificate / TLS errors behind proxies or antivirus HTTPS scanning. Needs a recent uv (update with: uv self update).";
+            certs.RegisterValueChangedCallback(e => _work.UvSystemCerts = e.newValue);
+            scroll.Add(certs);
+
             // ---------------- Agent
             scroll.Add(Section("Agent", null));
             var sys = new TextField("System prompt") { multiline = true, value = _work.SystemPrompt };
@@ -138,6 +191,14 @@ namespace AgentDesk.UI
             maxChars.RegisterValueChangedCallback(e => _work.MaxToolResultChars = Mathf.Clamp(e.newValue, 2000, 500000));
             scroll.Add(maxChars);
 
+            var maxImages = new IntegerField("Max images sent per request (newest first)") { value = _work.MaxImagesPerRequest };
+            maxImages.RegisterValueChangedCallback(e => _work.MaxImagesPerRequest = Mathf.Clamp(e.newValue, 0, 50));
+            scroll.Add(maxImages);
+
+            var pathImages = new Toggle("Show images that tools save into the Unity project") { value = _work.ShowImagesFromToolPaths };
+            pathImages.RegisterValueChangedCallback(e => _work.ShowImagesFromToolPaths = e.newValue);
+            scroll.Add(pathImages);
+
             var allowedRow = Row();
             var allowedLabel = new Label(AllowedText());
             allowedLabel.AddToClassList("ad-muted");
@@ -155,7 +216,8 @@ namespace AgentDesk.UI
             path.selection.isSelectable = true;
             footer.Add(path);
             footer.Add(Btn("Open data folder", "ad-btn", () => Application.OpenURL("file:///" + AppSettings.DataFolder.Replace('\\', '/'))));
-            footer.Add(Btn("Cancel", "ad-btn", Close));
+            _cancelButton = Btn("Cancel", "ad-btn", Cancel);
+            footer.Add(_cancelButton);
             footer.Add(Btn("Save & reconnect", "ad-btn-primary", Save));
             dialog.Add(footer);
         }
@@ -188,7 +250,22 @@ namespace AgentDesk.UI
                 foldSys.RegisterValueChangedCallback(e => p.FoldSystemIntoUser = e.newValue);
                 fold.Add(foldSys);
 
-                var temp = new FloatField("Temperature (-1 = server default)") { value = p.Temperature };
+                if (p.Kind == ProviderKind.OpenAIResponses)
+                {
+                    var effortIdx = Array.IndexOf(ReasoningEfforts, string.IsNullOrWhiteSpace(p.ReasoningEffort) ? "(off)" : p.ReasoningEffort.Trim().ToLowerInvariant());
+                    var effort = new DropdownField("Reasoning effort", ReasoningEfforts.ToList(), Math.Max(0, effortIdx));
+                    effort.RegisterValueChangedCallback(e => p.ReasoningEffort = e.newValue == "(off)" ? "" : e.newValue);
+                    fold.Add(effort);
+                    var summaries = new Toggle("Show reasoning summaries") { value = p.Think };
+                    summaries.RegisterValueChangedCallback(e => p.Think = e.newValue);
+                    fold.Add(summaries);
+                }
+
+                var sendImages = new Toggle("Send images to this model (needs a vision model)") { value = p.SendImages };
+                sendImages.RegisterValueChangedCallback(e => p.SendImages = e.newValue);
+                fold.Add(sendImages);
+
+                var temp = new FloatField(p.Kind == ProviderKind.OpenAIResponses ? "Temperature (-1 = default; ignored with reasoning)" : "Temperature (-1 = server default)") { value = p.Temperature };
                 temp.RegisterValueChangedCallback(e => p.Temperature = e.newValue);
                 fold.Add(temp);
 
@@ -611,6 +688,8 @@ namespace AgentDesk.UI
             try
             {
                 _work.McpServers = ParseMcp(_mcpJson.value);
+                if (_work.UvSystemCerts)
+                    foreach (var m in _work.McpServers.Values) AppSettings.EnsureSystemCerts(m);
             }
             catch (Exception e)
             {

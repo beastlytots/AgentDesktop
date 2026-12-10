@@ -103,8 +103,10 @@ namespace AgentDesk
             if (!string.IsNullOrWhiteSpace(sys) && !fold)
                 msgs.Add(new JObject { ["role"] = "system", ["content"] = sys });
 
-            foreach (var m in r.Messages)
+            var toolImages = new List<ChatImage>();
+            for (int idx = 0; idx < r.Messages.Count; idx++)
             {
+                var m = r.Messages[idx];
                 switch (m.Role)
                 {
                     case ChatRole.System:
@@ -114,7 +116,7 @@ namespace AgentDesk
                     case ChatRole.User:
                         var text = m.Content ?? "";
                         if (fold && !folded) { text = sys + "\n\n---\n\n" + text; folded = true; }
-                        msgs.Add(new JObject { ["role"] = "user", ["content"] = text });
+                        msgs.Add(new JObject { ["role"] = "user", ["content"] = UserContent(text, m.Images) });
                         break;
 
                     case ChatRole.Assistant:
@@ -133,7 +135,16 @@ namespace AgentDesk
 
                     case ChatRole.Tool:
                         msgs.Add(new JObject { ["role"] = "tool", ["tool_call_id"] = m.ToolCallId ?? "", ["content"] = m.Content ?? "" });
+                        if (m.HasImages) toolImages.AddRange(m.Images);
                         break;
+                }
+
+                // Tool messages can only hold text: images they returned go in one user message after the run of results.
+                bool runEnds = m.Role == ChatRole.Tool && (idx + 1 >= r.Messages.Count || r.Messages[idx + 1].Role != ChatRole.Tool);
+                if (runEnds && toolImages.Count > 0)
+                {
+                    msgs.Add(new JObject { ["role"] = "user", ["content"] = UserContent(ImageNote.ToolImages, toolImages) });
+                    toolImages.Clear();
                 }
             }
 
@@ -160,6 +171,22 @@ namespace AgentDesk
                 }));
             }
             return body;
+        }
+
+        /// <summary>Plain string, or an array of text + image_url parts when the message has pictures.</summary>
+        static JToken UserContent(string text, List<ChatImage> images)
+        {
+            if (images == null || images.Count == 0) return text ?? "";
+            var parts = new JArray();
+            if (!string.IsNullOrEmpty(text)) parts.Add(new JObject { ["type"] = "text", ["text"] = text });
+            foreach (var img in images)
+            {
+                var url = ImageStore.DataUrl(img);
+                if (url == null) { parts.Add(new JObject { ["type"] = "text", ["text"] = ImageNote.Missing(img) }); continue; }
+                parts.Add(new JObject { ["type"] = "image_url", ["image_url"] = new JObject { ["url"] = url } });
+            }
+            if (parts.Count == 0) parts.Add(new JObject { ["type"] = "text", ["text"] = "" });
+            return parts;
         }
 
         // ------------------------------------------------------------------ response

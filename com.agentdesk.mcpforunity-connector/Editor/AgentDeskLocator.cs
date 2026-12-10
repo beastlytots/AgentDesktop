@@ -135,7 +135,13 @@ namespace AgentDesk.McpForUnityConnector
             }
         }
 
-        /// <summary>Adds or removes UNITY_MCP_DEFAULT_INSTANCE on a stdio entry. HTTP entries are left alone.</summary>
+        public const string SystemCertsFlag = "--system-certs";
+
+        /// <summary>
+        /// Finishes the entry MCP for Unity wrote: adds or removes UNITY_MCP_DEFAULT_INSTANCE (project pin) and
+        /// puts uv's --system-certs first in the uvx args so downloads trust the Windows certificate store.
+        /// HTTP entries are left alone.
+        /// </summary>
         public static void ApplyPin(string settingsPath)
         {
             try
@@ -143,25 +149,50 @@ namespace AgentDesk.McpForUnityConnector
                 if (!File.Exists(settingsPath)) return;
                 var root = JObject.Parse(File.ReadAllText(settingsPath));
                 if (!(root["mcpServers"]?[ServerKey] is JObject entry) || entry["command"] == null) return;
+                bool changed = false;
 
                 var env = entry["env"] as JObject;
                 if (PinToThisProject)
                 {
                     if (env == null) entry["env"] = env = new JObject();
-                    if ((string)env[PinEnvVar] == ProjectInstanceName) return;
-                    env[PinEnvVar] = ProjectInstanceName;
+                    if ((string)env[PinEnvVar] != ProjectInstanceName)
+                    {
+                        env[PinEnvVar] = ProjectInstanceName;
+                        changed = true;
+                    }
                 }
-                else
+                else if (env != null && env[PinEnvVar] != null)
                 {
-                    if (env == null || env[PinEnvVar] == null) return;
                     env.Remove(PinEnvVar);
                     if (env.Count == 0) entry.Remove("env");
+                    changed = true;
                 }
-                File.WriteAllText(settingsPath, root.ToString(Formatting.Indented));
+
+                // uv options must come before the tool name, or uvx hands them to the server.
+                var command = ((string)entry["command"] ?? "").Trim().Trim('"');
+                if (string.Equals(Path.GetFileNameWithoutExtension(command), "uvx", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!(entry["args"] is JArray args)) entry["args"] = args = new JArray();
+                    bool hasFlag = false;
+                    foreach (var a in args) if ((string)a == SystemCertsFlag || (string)a == "--native-tls") hasFlag = true;
+                    if (!hasFlag)
+                    {
+                        args.Insert(0, SystemCertsFlag);
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    // Temp file + swap, so a running AgentDesk never reads half-written JSON.
+                    var tmp = settingsPath + ".tmp";
+                    File.WriteAllText(tmp, root.ToString(Formatting.Indented));
+                    File.Replace(tmp, settingsPath, null);
+                }
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"[AgentDesk Connector] Could not update the project pin in {settingsPath}: {e.Message}");
+                Debug.LogWarning($"[AgentDesk Connector] Could not update {settingsPath}: {e.Message}");
             }
         }
 

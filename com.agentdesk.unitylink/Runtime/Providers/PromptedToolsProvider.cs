@@ -49,12 +49,25 @@ namespace AgentDesk
 
             var outMsgs = new List<ChatMessage>();
 
-            void Add(ChatRole role, string text)
+            void Add(ChatRole role, string text, List<ChatImage> images = null)
             {
-                if (string.IsNullOrEmpty(text)) return;
+                bool hasImages = images != null && images.Count > 0;
+                if (string.IsNullOrEmpty(text) && !hasImages) return;
                 var last = outMsgs.LastOrDefault();
-                if (last != null && last.Role == role) last.Content += "\n\n" + text;
-                else outMsgs.Add(new ChatMessage { Role = role, Content = text });
+                if (last != null && last.Role == role)
+                {
+                    if (!string.IsNullOrEmpty(text)) last.Content = string.IsNullOrEmpty(last.Content) ? text : last.Content + "\n\n" + text;
+                }
+                else
+                {
+                    last = new ChatMessage { Role = role, Content = text ?? "" };
+                    outMsgs.Add(last);
+                }
+                if (hasImages)
+                {
+                    last.Images = last.Images == null ? new List<ChatImage>() : new List<ChatImage>(last.Images);
+                    last.Images.AddRange(images);
+                }
             }
 
             foreach (var m in r.Messages)
@@ -63,7 +76,7 @@ namespace AgentDesk
                 {
                     case ChatRole.User:
                     case ChatRole.System:
-                        Add(ChatRole.User, m.Content);
+                        Add(ChatRole.User, m.Content, m.Images);
                         break;
                     case ChatRole.Assistant:
                         var sb = new StringBuilder(m.Content ?? "");
@@ -76,7 +89,7 @@ namespace AgentDesk
                         Add(ChatRole.Assistant, sb.ToString().Trim().Length == 0 ? "(no reply)" : sb.ToString().Trim());
                         break;
                     case ChatRole.Tool:
-                        Add(ChatRole.User, $"<tool_result name=\"{m.ToolName}\"{(m.IsError ? " error=\"true\"" : "")}>\n{m.Content}\n</tool_result>");
+                        Add(ChatRole.User, $"<tool_result name=\"{m.ToolName}\"{(m.IsError ? " error=\"true\"" : "")}>\n{m.Content}\n</tool_result>", m.Images);
                         break;
                 }
             }

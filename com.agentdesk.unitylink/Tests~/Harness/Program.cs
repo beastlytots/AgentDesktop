@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -94,6 +95,102 @@ class Program
         ncfg.BaseUrl = $"http://127.0.0.1:{port}";
         var nres = await ProviderFactory.Create(ncfg).CompleteAsync(new ChatRequest { SystemPrompt = "S", Messages = new List<ChatMessage> { ChatMessage.User("hi") }, Tools = tools }, null, CancellationToken.None);
         Check(nres.ToolCalls.Count == 1 && nres.ToolCalls[0].Name == "unityMCP__read_console", "model without tool support falls back to prompted tools");
+
+        // ---------------------------------------------------------------- 3c. Images + OpenAI Responses (ChatGPT / Codex)
+        Console.WriteLine("3c. Images and OpenAI Responses API");
+        var pngPath = Path.Combine(Path.GetTempPath(), "agentdesk_test.png");
+        File.WriteAllBytes(pngPath, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        var image = new ChatImage { File = pngPath, MimeType = "image/png", Name = "test.png" };
+        var withImage = ChatMessage.User("What is in this picture?");
+        withImage.Images = new List<ChatImage> { image };
+
+        var vcfg = Presets.CustomOpenAI();
+        vcfg.BaseUrl = $"http://127.0.0.1:{port}/v1";
+        vcfg.Model = "vision";
+        var vres = await ProviderFactory.Create(vcfg).CompleteAsync(new ChatRequest { Messages = new List<ChatMessage> { withImage } }, null, CancellationToken.None);
+        Check(vres.Content == "saw image", "chat/completions sends the picture as an image_url part: " + vres.Content);
+
+        var xcfg = Presets.Codex();
+        xcfg.BaseUrl = $"http://127.0.0.1:{port}/v1";
+        xcfg.ApiKey = "test-key";
+        var codex = ProviderFactory.Create(xcfg);
+        var xtext = new StringBuilder();
+        var xthink = new StringBuilder();
+        var xres = await codex.CompleteAsync(new ChatRequest { SystemPrompt = "S", Messages = new List<ChatMessage> { withImage }, Tools = tools },
+            new StreamHandlers { OnText = t => xtext.Append(t), OnReasoning = r => xthink.Append(r) }, CancellationToken.None);
+        Check(xres.Content == "Looking." && xtext.ToString() == "Looking.", "responses streamed text: " + xres.Content);
+        Check(xthink.ToString().StartsWith("Plan: look at the scene."), "reasoning summary streamed: " + xthink);
+        Check(xres.ToolCalls.Count == 1 && xres.ToolCalls[0].Id == "call_R" && xres.ToolCalls[0].ParseArguments()["action"]?.ToString() == "get_hierarchy", "function_call item -> tool call");
+        Check(xres.InputTokens == 400 && xres.OutputTokens == 30, "responses usage parsed");
+        Check(xres.ProviderItems != null && xres.ProviderItems.Count == 3 && xres.ProviderItems.All(i => i["id"] == null), "reasoning/message/function_call items kept for replay, ids removed");
+
+        var xa = new ChatMessage { Role = ChatRole.Assistant, Content = xres.Content, ToolCalls = xres.ToolCalls, ProviderItems = xres.ProviderItems, ProviderItemsSource = xres.ProviderItemsSource };
+        var xr2 = await codex.CompleteAsync(new ChatRequest
+        {
+            SystemPrompt = "S",
+            Messages = new List<ChatMessage> { withImage, xa, ChatMessage.ToolResult(xres.ToolCalls[0], "Main Camera, Cube", false) },
+            Tools = tools
+        }, null, CancellationToken.None);
+        Check(xr2.Content == "Done.", "second turn replays encrypted reasoning: " + xr2.Content);
+
+        // ---------------------------------------------------------------- 3d. uv --system-certs
+        Console.WriteLine("3d. uvx --system-certs");
+        Check(Presets.UnityMcpStdio().Args[0] == "--system-certs", "MCP for Unity preset starts with --system-certs");
+        var old = new McpServerConfig { Command = @"C:\Users\me\.local\bin\uvx.exe", Args = new List<string> { "--from", "mcpforunityserver==10.3.0", "mcp-for-unity" } };
+        Check(AppSettings.EnsureSystemCerts(old) && old.Args[0] == "--system-certs" && old.Args.Count == 4, "flag added before --from for an absolute uvx path");
+        Check(!AppSettings.EnsureSystemCerts(old) && old.Args.Count(a => a == "--system-certs") == 1, "not added twice");
+        var npx = new McpServerConfig { Command = "npx", Args = new List<string> { "-y", "some-server" } };
+        Check(!AppSettings.EnsureSystemCerts(npx) && npx.Args.Count == 2, "non-uvx servers untouched");
+
+        // ---------------------------------------------------------------- 3e. Settings survive restarts
+        Console.WriteLine("3e. Settings persistence");
+        var dir = Path.Combine(Path.GetTempPath(), "agentdesk_settings_test_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+        Directory.CreateDirectory(dir);
+        var sPath = Path.Combine(dir, AppSettings.FileName);
+        var bPath = Path.Combine(dir, AppSettings.BackupFileName);
+        string ProvidersJson(AppSettings a) => Newtonsoft.Json.JsonConvert.SerializeObject(a.Providers, AgentJson.Compact);
+
+        var saved = AppSettings.LoadFrom(sPath, bPath, out var p0, out var n0); // first run: defaults
+        Check(n0 && saved.Providers.Count >= 5, "first run creates default providers");
+        var gpt = saved.Providers.First(x => x.Id == "openai-chatgpt");
+        gpt.ApiKey = "sk-test-123"; gpt.Model = "gpt-custom"; gpt.BaseUrl = "https://example.test/v1";
+        gpt.ReasoningEffort = "low"; gpt.Think = false; gpt.SendImages = false; gpt.Temperature = 0.7f; gpt.MaxTokens = 1234;
+        gpt.ExtraHeaders["X-Org"] = "abc";
+        var poolside = saved.Providers.First(x => x.Id == "poolside-laguna");
+        poolside.ApiKey = "env:MY_POOLSIDE"; poolside.ToolMode = ToolMode.Prompted; poolside.FoldSystemIntoUser = true;
+        var custom = Presets.CustomOpenAI(); custom.DisplayName = "LM Studio"; custom.Model = "qwen"; saved.Providers.Add(custom);
+        saved.ActiveProviderId = custom.Id;
+        saved.SystemPrompt = "Custom prompt";
+        saved.SaveTo(sPath, bPath);
+
+        var loaded = AppSettings.LoadFrom(sPath, bPath, out var p1, out var n1);
+        Check(ProvidersJson(loaded) == ProvidersJson(saved), "every provider field round-trips (key, model, URL, effort, images, temperature, headers...)");
+        Check(loaded.ActiveProviderId == custom.Id && loaded.SystemPrompt == "Custom prompt", "active provider and system prompt kept");
+        Check(p1 == null && !n1, "clean load: no problem reported, no rewrite");
+        Check(!File.Exists(sPath + ".tmp") && File.Exists(bPath), "atomic save left no temp file and wrote a backup");
+
+        // MCP for Unity rewrote the file with only its server block (what happens if it can't read the file).
+        File.WriteAllText(sPath, "{\"mcpServers\":{\"unityMCP\":{\"command\":\"uvx\",\"args\":[\"--from\",\"mcpforunityserver==10.4.0\",\"mcp-for-unity\"]}}}");
+        var rec = AppSettings.LoadFrom(sPath, bPath, out var p2, out var n2);
+        Check(ProvidersJson(rec) == ProvidersJson(saved) && rec.ActiveProviderId == custom.Id, "providers restored from backup after an external rewrite");
+        Check(rec.McpServers["unityMCP"].Args.Contains("mcpforunityserver==10.4.0") && rec.McpServers["unityMCP"].Args[0] == "--system-certs", "newer MCP server entry from the file kept (+ --system-certs)");
+        Check(p2 != null && n2, "recovery reported and saved");
+
+        // Corrupt file: kept aside, never overwritten blindly.
+        File.WriteAllText(sPath, "{ \"providers\": [ oops");
+        var cor = AppSettings.LoadFrom(sPath, bPath, out var p3, out var n3);
+        Check(ProvidersJson(cor) == ProvidersJson(saved), "corrupt file: providers recovered from backup");
+        Check(Directory.GetFiles(dir, "agentdesk_settings.unreadable-*.json").Length == 1 && p3.Contains("unreadable"), "corrupt file copied aside: " + p3);
+
+        // Settings from version 1.1 (no settingsVersion): new presets added once, user's providers untouched.
+        File.Delete(bPath);
+        File.WriteAllText(sPath, "{\"providers\":[{\"id\":\"mine\",\"displayName\":\"Mine\",\"kind\":\"OpenAICompatible\",\"baseUrl\":\"http://x/v1\",\"apiKey\":\"k\",\"model\":\"m\"}],\"activeProviderId\":\"mine\"}");
+        var up = AppSettings.LoadFrom(sPath, bPath, out _, out var n4);
+        Check(n4 && up.Providers[0].ApiKey == "k" && up.ActiveProviderId == "mine" && up.Providers.Any(x => x.Id == "openai-codex"), "upgrade from 1.1 keeps providers and adds ChatGPT/Codex");
+        up.SaveTo(sPath, bPath);
+        AppSettings.LoadFrom(sPath, bPath, out _, out var n5);
+        Check(!n5, "upgrade happens only once");
+        try { Directory.Delete(dir, true); } catch { }
 
         // ---------------------------------------------------------------- 4. Real MCP for Unity over stdio
         Console.WriteLine("4. MCP client -> real MCP for Unity server (uvx, stdio)");

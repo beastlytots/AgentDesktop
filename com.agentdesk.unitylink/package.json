@@ -1,15 +1,26 @@
 {
   "name": "com.agentdesk.unitylink",
-  "version": "1.1.0",
-  "displayName": "AgentDesk - Poolside / Gemma <-> Unity MCP",
-  "description": "A standalone desktop chat agent (like Claude Desktop) built in Unity 6. Talks to Poolside Laguna and Gemma models and drives another Unity project through an MCP bridge (MCP for Unity or any MCP server).",
+  "version": "1.2.0",
+  "displayName": "AgentDesk - Poolside / Gemma / ChatGPT <-> Unity MCP",
+  "description": "A standalone desktop chat agent (like Claude Desktop) built in Unity 6. Talks to Poolside Laguna, Gemma, Ollama, ChatGPT and Codex models, with image input and output, and drives another Unity project through an MCP bridge (MCP for Unity or any MCP server).",
   "unity": "6000.0",
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.1",
     "com.unity.modules.uielements": "1.0.0",
-    "com.unity.modules.unitywebrequest": "1.0.0"
+    "com.unity.modules.unitywebrequest": "1.0.0",
+    "com.unity.modules.imageconversion": "1.0.0"
   },
-  "keywords": ["ai", "mcp", "agent", "poolside", "gemma", "llm"],
+  "keywords": [
+    "ai",
+    "mcp",
+    "agent",
+    "poolside",
+    "gemma",
+    "openai",
+    "chatgpt",
+    "codex",
+    "llm"
+  ],
   "author": {
     "name": "AgentDesk"
   }

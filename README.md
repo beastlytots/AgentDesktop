@@ -1,13 +1,15 @@
-# AgentDesk: Poolside Laguna and Gemma → Unity 6 (via MCP)
+# AgentDesk: Poolside Laguna, Gemma, ChatGPT and Codex → Unity 6 (via MCP)
 
 AgentDesk is a standalone Windows desktop chat app built with Unity 6. It works like Claude Desktop with two differences:
 
-* **The models:** Poolside **Laguna**, **Gemma**, or any model you run yourself with **Ollama** (free, local). Gemma hosted on Google AI Studio and any other OpenAI-compatible server also work.
+* **The models:** Poolside **Laguna**, **Gemma**, OpenAI's **ChatGPT** and **Codex** models, or any model you run yourself with **Ollama** (free, local). Gemma hosted on Google AI Studio and any other OpenAI-compatible server also work.
+* **Images both ways:** attach or paste pictures for the model to look at, and see screenshots and images that tools save into your Unity project right in the chat.
+* **Readable code:** code blocks are coloured like Visual Studio (C#, C++, shaders, Python, JSON, XML, shell) and each has a **Copy code** button.
 * **The Unity bridge:** it is a full **MCP client**, so it drives another Unity project through **MCP for Unity** the same way Claude Desktop does. It can also use any other MCP server.
 
 ```
  ┌──────────────┐  HTTPS/SSE   ┌─────────────────────────┐
- │  AgentDesk   │ ───────────▶ │ Poolside / Gemma / ...  │
+ │  AgentDesk   │ ───────────▶ │ Poolside/Gemma/OpenAI...│
  │  (.exe)      │              └─────────────────────────┘
  │              │  MCP stdio   ┌─────────────────────────┐  TCP   ┌───────────────────────┐
  │              │ ───────────▶ │ mcp-for-unity (uvx)     │ ─────▶ │ Unity 6 Editor        │
@@ -117,8 +119,14 @@ Ollama is a free app that downloads open models (Gemma, Llama, Qwen and others) 
 | Gemma 4 (Ollama, local) | Ollama | `http://localhost:11434` | `gemma4` (or any installed tag) | Native, falling back to prompted automatically |
 | Ollama (any installed model) | Ollama | `http://localhost:11434` | anything listed by Settings > Ollama | Native, falling back to prompted automatically |
 | Gemma (Google AI Studio) | Gemini | `https://generativelanguage.googleapis.com/v1beta` | `gemma-3-27b-it` | Prompted, with the system prompt folded into the first user message |
+| ChatGPT (OpenAI API) | OpenAIResponses | `https://api.openai.com/v1` | `gpt-6.2-astra`, reasoning effort `medium` | Native |
+| Codex (OpenAI API) | OpenAIResponses | `https://api.openai.com/v1` | `gpt-6.2-sol`, reasoning effort `high` | Native |
 
-* **API keys:** write `env:POOLSIDE_API_KEY` or `env:GEMINI_API_KEY` to read the key from an environment variable. This is recommended, because a key typed directly is saved in plain text in the settings file.
+* **API keys:** write `env:POOLSIDE_API_KEY`, `env:GEMINI_API_KEY` or `env:OPENAI_API_KEY` to read the key from an environment variable. This is recommended, because a key typed directly is saved in plain text in the settings file.
+* **ChatGPT and Codex:** these need an **OpenAI API key** from [platform.openai.com](https://platform.openai.com/api-keys), billed per token. A ChatGPT Plus/Pro subscription login can't be used by third-party apps. Both presets use OpenAI's **Responses API** (`/v1/responses`), because current OpenAI models only call tools through it.
+  * **Reasoning effort:** set in Settings (off, none, minimal, low, medium, high, xhigh). **Show reasoning summaries** puts OpenAI's summary of the model's thinking in the **Thinking** section. If your OpenAI organization isn't verified for summaries, AgentDesk turns them off for that model and carries on.
+  * **Reasoning between tool calls:** requests are sent with `store: false`. The model's encrypted reasoning is saved with the chat and sent back on the next request, so it keeps its train of thought across tool calls without OpenAI storing the conversation.
+  * **Model names change:** the presets use OpenAI's current recommendations. Use **List models** to see what your key can use, and edit **Model** to switch. Existing settings files get the two new presets added once, automatically.
 * **Tool calling modes:**
   * `Native` uses the API's own function calling.
   * `Prompted` lists the tools in the system prompt and reads `<tool_call>{...}</tool_call>` blocks from the model's reply. Use it for models without function calling, such as hosted Gemma 3. The blocks are hidden while the reply streams in.
@@ -126,6 +134,19 @@ Ollama is a free app that downloads open models (Gemma, Llama, Qwen and others) 
 * **Thinking:** Poolside's `reasoning_content` and Gemini "thought" parts appear in a collapsible **Thinking** section above the reply.
 * **Other servers:** Poolside through OpenRouter, NVIDIA NIM, Baseten, LM Studio or vLLM all work as an `OpenAICompatible` provider; change the base URL and model.
 * **Check model IDs:** they change over time. Use **List models** to confirm the exact ID for your account.
+
+## Images
+
+* **Attaching:** press **Attach image** (PNG, JPG, GIF or WebP, several at once), or press **Ctrl+V** in the message box to paste a screenshot or picture from the clipboard. Files copied in Explorer paste as attachments too. Attachments show as thumbnails above the message box; **x** removes one. Pictures over 2048 px or 4 MB are scaled down before sending.
+* **Which models can see them:** vision models such as Gemma 3/4 (Ollama or Google AI Studio), ChatGPT/Codex, and Gemini. Text-only models reject images, so turn off **Send images to this model** for those providers in Settings.
+* **Images from tools:** when an MCP tool returns a picture (for example MCP for Unity's `manage_camera` with `action: screenshot, include_image: true`), it shows in the tool card and is also sent to the model so it can check its work.
+* **Images saved in the project:** if a tool's result mentions a `.png`/`.jpg` path, such as `Assets/Screenshots/shot.png` or a generated texture, and the file exists, AgentDesk shows it in the tool card. It finds the project folder through MCP for Unity's `mcpforunity://project/info`. These pictures are only displayed, not sent to the model. Turn this off with **Show images that tools save into the Unity project**.
+* **Viewing:** click any picture to open it full size, with **Open**, **Show in folder** and **Copy path**.
+* **Limits:** only the newest **Max images sent per request** pictures (default 6) are sent with each request; older ones stay visible in the chat. Gemini models that generate images have their pictures shown in the reply.
+
+## Code blocks
+
+Fenced code in replies is coloured with Visual Studio's dark theme colours: keywords, types, methods, strings, numbers, comments, preprocessor lines and attributes. C#, C++, HLSL/ShaderLab, Java/JS/TS, Python, shell/PowerShell, JSON and XML/UXML are recognised from the fence's language tag (or guessed). Long lines scroll sideways instead of wrapping. **Copy code** puts the exact code on the clipboard. Tool arguments and JSON results in tool cards are coloured too and have their own **Copy** buttons.
 
 ## MCP servers (the Unity bridge)
 
@@ -136,7 +157,7 @@ The format is the same as Claude Desktop's `claude_desktop_config.json`:
   "mcpServers": {
     "unityMCP": {
       "command": "uvx",
-      "args": ["--from", "mcpforunityserver==10.3.0", "mcp-for-unity", "--transport", "stdio"]
+      "args": ["--system-certs", "--from", "mcpforunityserver==10.3.0", "mcp-for-unity", "--transport", "stdio"]
     },
     "unityHttp": { "url": "http://localhost:8080/mcp", "disabled": true }
   }
@@ -144,6 +165,7 @@ The format is the same as Claude Desktop's `claude_desktop_config.json`:
 ```
 
 * **stdio:** `command`, `args`, `env`, `cwd`. The app finds `uvx` and `npx` on PATH, and also in `%USERPROFILE%\.local\bin` and `%APPDATA%\npm`. `.cmd`/`.bat` launchers are run through `cmd.exe`. On exit, the app closes the whole server process tree, so no orphaned Python process keeps the Unity port busy.
+* **`--system-certs`:** makes uv trust the Windows certificate store when it downloads the server. This fixes connection and TLS/certificate errors behind company proxies, VPNs or antivirus HTTPS scanning. It must come **before** `--from`, otherwise uvx passes it to the server. AgentDesk adds it to every `uvx` server automatically (presets, imported Claude Desktop entries and entries written by the AgentDesk Connector). Turn this off in Settings with **uvx servers use the Windows certificate store**; after that, delete the flag from the JSON yourself if you don't want it. It needs a recent uv; if uvx says the argument is unknown, run `uv self update`.
 * **HTTP:** `url`, plus optional `headers` (for example `"Authorization": "env:MY_TOKEN"`). This uses MCP Streamable HTTP with session IDs.
 * **Optional fields:** `"disabled": true` and `"timeoutSeconds": 180`.
 * **Tool names:** tools are shown to the model as `server__tool`, for example `unityMCP__manage_scene`. If a server sends `instructions`, they are added to the system prompt.
@@ -179,9 +201,11 @@ Each tool call shows a card with **Allow once / Always allow / Deny**. "Always a
 
 ## Where data is stored
 
-* **Default:** `%USERPROFILE%\AppData\LocalLow\AgentDesk\AgentDesk\`, which holds `agentdesk_settings.json` and `conversations/*.json`.
+* **Default:** `%USERPROFILE%\AppData\LocalLow\AgentDesk\AgentDesk\`, which holds `agentdesk_settings.json`, `conversations/*.json` and `images/` (attached, pasted and tool pictures). Images no chat uses any more are removed when you delete a chat.
 * **Location file:** on every start, AgentDesk writes the real path to `%USERPROFILE%\.agentdesk\location.json` (used by the connector).
 * **Changes made by other tools:** if another tool edits `mcpServers` in the settings file while AgentDesk is running, AgentDesk reloads those servers and reconnects automatically. It waits until the current reply has finished.
+* **Saving is safe:** settings are written to a temporary file and then swapped in, so MCP for Unity never reads a half-written file. A copy of the last good settings is kept in `agentdesk_settings.backup.json`. If the providers ever go missing (for example MCP for Unity rewrote the file with only its server entry) or the file can't be read, AgentDesk restores them from the backup on the next start, keeps the newer MCP servers, and says so in the status bar. An unreadable file is kept as `agentdesk_settings.unreadable-<date>.json` instead of being overwritten.
+* **Unsaved changes:** edits in Settings are kept only when you press **Save & reconnect**. **Cancel** warns first if anything changed. If you quit the app with Settings still open, valid edits are saved.
 * **Portable mode:** put an `agentdesk_settings.json` file next to `AgentDesk.exe` (copy it from the default location). The app then keeps all its data beside the exe, so the whole folder can be moved to another PC.
 
 ## Editing the packages
@@ -195,16 +219,20 @@ If you add or rename files, open the package in a Unity project where it's **emb
 | `Core/ChatModels.cs` | Messages, tool calls, requests and results |
 | `Core/AppSettings.cs` | Settings, presets, `env:` secrets, portable/persistent storage |
 | `Core/ConversationStore.cs` | Saves chats as JSON |
+| `Core/ImageStore.cs` | Saves chat images, reads them as base64 for the APIs, scales down large attachments |
 | `Providers/OpenAICompatibleProvider.cs` | `/chat/completions` with SSE streaming, tool-call delta assembly and reasoning (Poolside, Ollama, ...) |
 | `Providers/GeminiProvider.cs` | Google AI Studio `streamGenerateContent` (Gemma/Gemini) and schema cleaning |
 | `Providers/OllamaProvider.cs` | Ollama native `/api/chat` (NDJSON streaming, `num_ctx`, thinking, automatic tool fallback) |
 | `Providers/OllamaService.cs` | Ollama status/version, list/show/pull/delete models, find and start `ollama serve` |
+| `Providers/OpenAIResponsesProvider.cs` | OpenAI `/v1/responses` (ChatGPT, Codex): streaming, reasoning summaries, encrypted reasoning replay, images |
 | `Providers/PromptedToolsProvider.cs` | Tool calling for models without function calling |
 | `Mcp/McpTransports.cs` | stdio (child process) and Streamable HTTP transports |
 | `Mcp/McpClient.cs` | JSON-RPC: `initialize`, `tools/list` (paged), `tools/call`, ping, cancellation |
 | `Mcp/McpHub.cs` | Several servers at once, tool name mapping, status and logs |
 | `Agent/AgentSession.cs` | The agent loop: model → tools → results → model, with approvals and history repair |
 | `UI/*.cs`, `Resources/AgentDesk/*.uss` | UI Toolkit interface, built in code: sidebar, chat, markdown, tool cards, settings |
+| `UI/CodeHighlighter.cs` | Syntax colouring for code blocks |
+| `UI/NativeWindows.cs` | Windows Open File dialog and clipboard images/files |
 
 To add a new provider kind, implement `IChatProvider` and add it in `ProviderFactory.Create`.
 
@@ -212,7 +240,7 @@ To add a new provider kind, implement `IChatProvider` and add it in `ProviderFac
 
 ```
 cd com.agentdesk.unitylink/Tests~/Harness
-python mock.py 8765 requests.log        # terminal 1: fake Poolside/Gemini streaming server
+python mock.py 8765 requests.log        # terminal 1: fake Poolside/Gemini/Ollama/OpenAI streaming server
 dotnet run -- 8765                      # terminal 2: needs the .NET 8 SDK
 ```
 
@@ -222,6 +250,9 @@ The tests check:
 * Ollama native streaming with thinking and tool calls, plus the automatic fallback for a model without tool support.
 * Hosted-Gemma prompted tools with a folded system prompt, and that tool blocks stay hidden while streaming.
 * Gemini schema cleaning.
+* Images sent as `image_url` parts, and the OpenAI Responses provider: request shape, streamed text and reasoning summaries, tool calls, and encrypted reasoning replayed on the next turn.
+* `--system-certs` placement for uvx servers.
+* Settings persistence: every provider field survives a save and reload, providers are recovered after MCP for Unity rewrites the file or after it gets corrupted, and the 1.1 → 1.2 upgrade runs once.
 * A real `initialize` and `tools/list` handshake with `mcp-for-unity` through `uvx`.
 
 ## Troubleshooting
@@ -232,8 +263,12 @@ The tests check:
 * **`unityMCP failed`:** click the server to read its log.
   * `Could not start 'uvx'` means uv is not installed.
   * If it connects but tool calls fail, the Unity Editor isn't open or the MCP for Unity bridge isn't running in it.
+* **MCP server fails to start with certificate, TLS or download errors** (`invalid peer certificate`, `UnknownIssuer`, timeouts while fetching `mcpforunityserver`): make sure `--system-certs` is in the server's `args`, before `--from`. AgentDesk adds it automatically unless you turned that off in Settings.
+* **Provider settings came back as defaults:** look for `agentdesk_settings.backup.json` and `agentdesk_settings.unreadable-*.json` in the data folder. AgentDesk restores from the backup automatically when the providers are missing.
 * **HTTP 401/403 from a provider:** the key is wrong, or the `env:` variable isn't set. Restart the app after you set an environment variable.
 * **The model ignores tools:** switch that provider to `Prompted`, or use a model that supports function calling (Gemma 4 on Ollama, Laguna).
 * **Gemma on AI Studio says "Developer instruction is not enabled":** turn on "Put system prompt in first user message".
+* **A model rejects images** ("image input is not supported" or similar): turn off **Send images to this model** for that provider, or switch to a vision model.
+* **OpenAI "model not found":** the model name changed or your key can't use it. Press **List models** and copy an ID from the list.
 * **Player log:** `%USERPROFILE%\AppData\LocalLow\AgentDesk\AgentDesk\Player.log`
 * **AgentDesk is missing from MCP for Unity's client list:** check that MCP for Unity is version 10.x and the connector is in `Packages/`, then let Unity recompile.

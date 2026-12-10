@@ -22,6 +22,22 @@ namespace AgentDesk.Mcp
         public string Text;
         public bool IsError;
         public JObject Raw;
+
+        /// <summary>Base64 images in the result: "image" blocks and embedded image resources.</summary>
+        public List<(string base64, string mime)> InlineImages()
+        {
+            var list = new List<(string, string)>();
+            if (!(Raw?["content"] is JArray content)) return list;
+            foreach (var block in content.OfType<JObject>())
+            {
+                var type = (string)block["type"];
+                if (type == "image" && block["data"] != null)
+                    list.Add(((string)block["data"], (string)block["mimeType"] ?? "image/png"));
+                else if (type == "resource" && block["resource"] is JObject r && r["blob"] != null && ((string)r["mimeType"] ?? "").StartsWith("image/"))
+                    list.Add(((string)r["blob"], (string)r["mimeType"]));
+            }
+            return list;
+        }
     }
 
     public class McpException : Exception
@@ -50,6 +66,8 @@ namespace AgentDesk.Mcp
         public string ServerName { get; private set; }
         public string ServerVersion { get; private set; }
         public string Instructions { get; private set; }
+        public JObject Capabilities { get; private set; } = new JObject();
+        public bool HasResources => Capabilities?["resources"] != null;
         public List<McpTool> Tools { get; private set; } = new List<McpTool>();
         public bool IsConnected { get; private set; }
 
@@ -89,6 +107,7 @@ namespace AgentDesk.Mcp
             ServerName = (string)init["serverInfo"]?["name"] ?? Name;
             ServerVersion = (string)init["serverInfo"]?["version"] ?? "";
             Instructions = (string)init["instructions"];
+            Capabilities = init["capabilities"] as JObject ?? new JObject();
 
             await NotifyAsync("notifications/initialized", null, ct);
             IsConnected = true;
@@ -137,6 +156,14 @@ namespace AgentDesk.Mcp
             };
         }
 
+        /// <summary>resources/read: returns the text of the first content entry (null if none).</summary>
+        public async Task<string> ReadResourceTextAsync(string uri, TimeSpan timeout, CancellationToken ct)
+        {
+            var res = await RequestAsync("resources/read", new JObject { ["uri"] = uri }, timeout, ct);
+            var first = (res["contents"] as JArray)?.OfType<JObject>().FirstOrDefault();
+            return (string)first?["text"];
+        }
+
         /// <summary>Flattens MCP content blocks into text an LLM can read.</summary>
         public static string ContentToText(JObject result)
         {
@@ -152,13 +179,20 @@ namespace AgentDesk.Mcp
                             sb.AppendLine((string)block["text"]);
                             break;
                         case "image":
+                            var img = (string)block["data"] ?? "";
+                            sb.AppendLine($"[image: {(string)block["mimeType"]}, ~{img.Length * 3 / 4 / 1024} KB - attached to this result as a picture]");
+                            break;
                         case "audio":
                             var data = (string)block["data"] ?? "";
                             sb.AppendLine($"[{type}: {(string)block["mimeType"]}, ~{data.Length * 3 / 4 / 1024} KB - binary content not shown]");
                             break;
                         case "resource":
                             var r = block["resource"];
-                            sb.AppendLine((string)r?["text"] ?? $"[resource {(string)r?["uri"]}]");
+                            var rMime = (string)r?["mimeType"] ?? "";
+                            if (r?["blob"] != null && rMime.StartsWith("image/"))
+                                sb.AppendLine($"[image resource {(string)r?["uri"]} ({rMime}) - attached to this result as a picture]");
+                            else
+                                sb.AppendLine((string)r?["text"] ?? $"[resource {(string)r?["uri"]}]");
                             break;
                         case "resource_link":
                             sb.AppendLine($"[resource link: {(string)block["uri"]}]");

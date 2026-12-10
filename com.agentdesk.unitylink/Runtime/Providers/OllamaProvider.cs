@@ -138,6 +138,24 @@ namespace AgentDesk
             return result;
         }
 
+        /// <summary>Ollama takes pictures as a list of raw base64 strings on the message (vision models such as Gemma 3/4).</summary>
+        static JObject UserMessage(string text, List<ChatImage> images)
+        {
+            var msg = new JObject { ["role"] = "user", ["content"] = text ?? "" };
+            if (images != null && images.Count > 0)
+            {
+                var arr = new JArray();
+                foreach (var img in images)
+                {
+                    var b64 = ImageStore.ReadBase64(img);
+                    if (b64 != null) arr.Add(b64);
+                    else msg["content"] = (string)msg["content"] + "\n" + ImageNote.Missing(img);
+                }
+                if (arr.Count > 0) msg["images"] = arr;
+            }
+            return msg;
+        }
+
         JObject BuildBody(ChatRequest r, bool think)
         {
             var msgs = new JArray();
@@ -146,8 +164,10 @@ namespace AgentDesk
             bool folded = false;
             if (!string.IsNullOrWhiteSpace(sys) && !fold) msgs.Add(new JObject { ["role"] = "system", ["content"] = sys });
 
-            foreach (var m in r.Messages)
+            var toolImages = new List<ChatImage>();
+            for (int idx = 0; idx < r.Messages.Count; idx++)
             {
+                var m = r.Messages[idx];
                 switch (m.Role)
                 {
                     case ChatRole.System:
@@ -156,7 +176,7 @@ namespace AgentDesk
                     case ChatRole.User:
                         var text = m.Content ?? "";
                         if (fold && !folded) { text = sys + "\n\n---\n\n" + text; folded = true; }
-                        msgs.Add(new JObject { ["role"] = "user", ["content"] = text });
+                        msgs.Add(UserMessage(text, m.Images));
                         break;
                     case ChatRole.Assistant:
                         var a = new JObject { ["role"] = "assistant", ["content"] = m.Content ?? "" };
@@ -176,7 +196,15 @@ namespace AgentDesk
                             ["tool_name"] = m.ToolName ?? "",
                             ["tool_call_id"] = m.ToolCallId ?? ""
                         });
+                        if (m.HasImages) toolImages.AddRange(m.Images);
                         break;
+                }
+
+                bool runEnds = m.Role == ChatRole.Tool && (idx + 1 >= r.Messages.Count || r.Messages[idx + 1].Role != ChatRole.Tool);
+                if (runEnds && toolImages.Count > 0)
+                {
+                    msgs.Add(UserMessage(ImageNote.ToolImages, toolImages));
+                    toolImages.Clear();
                 }
             }
 

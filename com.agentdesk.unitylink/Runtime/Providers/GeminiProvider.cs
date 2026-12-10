@@ -74,6 +74,13 @@ namespace AgentDesk
                                     else { content.Append(text); stream.Text(text); }
                                 }
 
+                                // Image-capable Gemini models return pictures as inline data.
+                                if (part["inlineData"] is JObject inline && OpenAICompatibleProvider.Str(inline["data"]) is string inlineB64)
+                                {
+                                    var img = ImageStore.SaveBase64(inlineB64, (string)inline["mimeType"], "model", "generated image");
+                                    if (img != null) result.Images.Add(img);
+                                }
+
                                 if (part["functionCall"] is JObject fc)
                                 {
                                     result.ToolCalls.Add(new ToolCall
@@ -90,7 +97,7 @@ namespace AgentDesk
                 }
             }
 
-            if (result.FinishReason == "SAFETY" && content.Length == 0)
+            if (result.FinishReason == "SAFETY" && content.Length == 0 && result.Images.Count == 0)
                 throw new ProviderException($"{Config.DisplayName}: response blocked by safety filters.");
 
             result.Content = content.ToString();
@@ -113,6 +120,18 @@ namespace AgentDesk
                 else contents.Add(new JObject { ["role"] = role, ["parts"] = new JArray(part) });
             }
 
+            void AddImages(List<ChatImage> images)
+            {
+                if (images == null) return;
+                foreach (var img in images)
+                {
+                    var b64 = ImageStore.ReadBase64(img);
+                    AddPart("user", b64 == null
+                        ? new JObject { ["text"] = ImageNote.Missing(img) }
+                        : new JObject { ["inlineData"] = new JObject { ["mimeType"] = img.MimeType, ["data"] = b64 } });
+                }
+            }
+
             foreach (var m in r.Messages)
             {
                 switch (m.Role)
@@ -122,6 +141,7 @@ namespace AgentDesk
                         var text = m.Content ?? "";
                         if (fold && !folded) { text = sys + "\n\n---\n\n" + text; folded = true; }
                         AddPart("user", new JObject { ["text"] = text });
+                        AddImages(m.Images);
                         break;
 
                     case ChatRole.Assistant:
@@ -141,6 +161,7 @@ namespace AgentDesk
                                 ["response"] = new JObject { ["content"] = m.Content ?? "", ["isError"] = m.IsError }
                             }
                         });
+                        AddImages(m.Images);
                         break;
                 }
             }

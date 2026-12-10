@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using AgentDesk.Mcp;
@@ -53,7 +55,7 @@ namespace AgentDesk
                     var request = new ChatRequest
                     {
                         SystemPrompt = BuildSystemPrompt(),
-                        Messages = PrepareHistory(conv.Messages),
+                        Messages = LimitImages(PrepareHistory(conv.Messages), provider.Config),
                         Tools = tools
                     };
 
@@ -94,7 +96,10 @@ namespace AgentDesk
                     msg.Content = result.Content ?? "";
                     if (!string.IsNullOrEmpty(result.Reasoning)) msg.Reasoning = result.Reasoning;
                     msg.ToolCalls = result.ToolCalls != null && result.ToolCalls.Count > 0 ? result.ToolCalls : null;
-                    if (string.IsNullOrWhiteSpace(msg.Content) && !msg.HasToolCalls)
+                    msg.ProviderItems = result.ProviderItems;
+                    msg.ProviderItemsSource = result.ProviderItemsSource;
+                    if (result.Images != null && result.Images.Count > 0) msg.Images = result.Images;
+                    if (string.IsNullOrWhiteSpace(msg.Content) && !msg.HasToolCalls && !msg.HasImages)
                         msg.Content = result.FinishReason == "length" ? "(response hit the max token limit)" : "(empty response)";
                     MessageUpdated?.Invoke(msg, true);
                     Save(conv);
@@ -182,7 +187,9 @@ namespace AgentDesk
                 if (text.Length > _settings.MaxToolResultChars)
                     text = text.Substring(0, _settings.MaxToolResultChars) + $"\n... [truncated {text.Length - _settings.MaxToolResultChars} chars]";
                 ToolStateChanged?.Invoke(call, r.IsError ? ToolRunState.Error : ToolRunState.Done);
-                return ChatMessage.ToolResult(call, text, r.IsError);
+                var toolMsg = ChatMessage.ToolResult(call, text, r.IsError);
+                toolMsg.Images = await CollectImagesAsync(call, r, ct);
+                return toolMsg;
             }
             catch (OperationCanceledException)
             {
@@ -194,6 +201,112 @@ namespace AgentDesk
                 ToolStateChanged?.Invoke(call, ToolRunState.Error);
                 return ChatMessage.ToolResult(call, "Tool call failed: " + e.Message, true);
             }
+        }
+
+        // ------------------------------------------------------------------ images
+
+        const int MaxImagesPerToolResult = 8;
+        const long MaxImageFileBytes = 30L * 1024 * 1024;
+
+        // Windows absolute paths and project-relative Assets/... or Packages/... paths ending in .png/.jpg.
+        static readonly Regex AbsoluteImagePath = new Regex(@"[A-Za-z]:[\\/](?:[^""'<>|\r\n*?:\[\]]+?)\.(?:png|jpe?g)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        static readonly Regex ProjectImagePath = new Regex(@"(?<![\w/\\])(?:Assets|Packages)[\\/](?:[^""'<>|\r\n*?:\[\]]+?)\.(?:png|jpe?g)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>
+        /// Pictures from a tool result: inline MCP images (e.g. manage_camera screenshot with include_image)
+        /// are saved and also sent to the model; image files the tool mentions (a screenshot or generated
+        /// texture saved into the Unity project) are shown in the chat only.
+        /// </summary>
+        async Task<List<ChatImage>> CollectImagesAsync(ToolCall call, McpToolResult r, CancellationToken ct)
+        {
+            var images = new List<ChatImage>();
+            var label = PrettyToolName(call.Name);
+            try
+            {
+                foreach (var (b64, mime) in r.InlineImages().Take(MaxImagesPerToolResult))
+                {
+                    var img = ImageStore.SaveBase64(b64, mime, "tool", label);
+                    if (img != null) images.Add(img);
+                }
+
+                if (_settings.ShowImagesFromToolPaths && !r.IsError && images.Count < MaxImagesPerToolResult && !string.IsNullOrEmpty(r.Text))
+                {
+                    var text = r.Text.Replace("\\\\", "\\"); // JSON-escaped Windows paths
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (Match m in AbsoluteImagePath.Matches(text))
+                        TryAddFile(m.Value, images, seen);
+
+                    var relative = ProjectImagePath.Matches(text).Cast<Match>().Select(m => m.Value).Distinct().ToList();
+                    if (relative.Count > 0 && images.Count < MaxImagesPerToolResult)
+                    {
+                        var roots = await _hub.GetProjectRootsAsync(ct);
+                        foreach (var rel in relative)
+                            foreach (var root in roots)
+                                if (TryAddFile(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)), images, seen)) break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e)
+            {
+                UnityEngine.Debug.LogWarning("[AgentDesk] Could not read images from tool result: " + e.Message);
+            }
+            return images.Count > 0 ? images : null;
+        }
+
+        static bool TryAddFile(string path, List<ChatImage> images, HashSet<string> seen)
+        {
+            if (images.Count >= MaxImagesPerToolResult) return false;
+            try
+            {
+                var full = Path.GetFullPath(path.Trim());
+                if (!seen.Add(full) || !File.Exists(full)) return false;
+                if (new FileInfo(full).Length > MaxImageFileBytes) return false;
+                images.Add(ImageStore.Reference(full, "project", sendToModel: false));
+                return true;
+            }
+            catch (Exception)
+            {
+                return false; // not a valid path
+            }
+        }
+
+        static string PrettyToolName(string exposed)
+        {
+            if (string.IsNullOrEmpty(exposed)) return "tool";
+            var i = exposed.IndexOf(McpHub.Separator, StringComparison.Ordinal);
+            return i < 0 ? exposed : exposed.Substring(i + McpHub.Separator.Length);
+        }
+
+        /// <summary>
+        /// Keeps the newest MaxImagesPerRequest sendable images and drops the rest from this request only
+        /// (the chat still shows them). Models without vision get a short note instead of pictures.
+        /// </summary>
+        List<ChatMessage> LimitImages(List<ChatMessage> history, ProviderConfig cfg)
+        {
+            int budget = cfg.SendImages ? Math.Max(0, _settings.MaxImagesPerRequest) : 0;
+            var output = new List<ChatMessage>(history);
+            for (int i = output.Count - 1; i >= 0; i--)
+            {
+                var m = output[i];
+                if (!m.HasImages) continue;
+                var keep = new List<ChatImage>();
+                int dropped = 0;
+                for (int k = m.Images.Count - 1; k >= 0; k--)
+                {
+                    var img = m.Images[k];
+                    if (!img.SendToModel || m.Role == ChatRole.Assistant) continue;
+                    if (budget > 0) { keep.Insert(0, img); budget--; }
+                    else dropped++;
+                }
+                var copy = m.WithImages(keep.Count > 0 ? keep : null);
+                if (dropped > 0 && m.Role == ChatRole.User)
+                    copy.Content = (copy.Content ?? "") + (cfg.SendImages
+                        ? $"\n[{dropped} earlier image(s) omitted from this request]"
+                        : $"\n[The user attached {dropped} image(s), but this model is set not to receive images.]");
+                output[i] = copy;
+            }
+            return output;
         }
 
         string BuildSystemPrompt()
