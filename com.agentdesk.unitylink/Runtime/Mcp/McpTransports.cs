@@ -335,4 +335,117 @@ namespace AgentDesk.Mcp
             catch { /* ignore */ }
         }
     }
+
+    // ====================================================================== legacy HTTP+SSE
+
+    /// <summary>
+    /// The older MCP "HTTP+SSE" transport (protocol 2024-11-05): a GET to the /sse URL opens an event stream
+    /// whose first "endpoint" event names the URL to POST messages to; replies arrive on the stream.
+    /// Some Visual Studio extensions and older servers still use it. Used for "type": "sse" or URLs ending in /sse.
+    /// </summary>
+    public class LegacySseTransport : IMcpTransport
+    {
+        readonly McpServerConfig _cfg;
+        readonly string _name;
+        readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        readonly TaskCompletionSource<Uri> _endpoint = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
+        volatile bool _disposed;
+
+        public event Action<JObject> MessageReceived;
+        public event Action<string> Log;
+        public event Action<string> Closed;
+
+        public LegacySseTransport(string name, McpServerConfig cfg) { _name = name; _cfg = cfg; }
+
+        public void SetProtocolVersion(string version) { }
+
+        public static bool Wants(McpServerConfig cfg) =>
+            string.Equals(cfg.Type, "sse", StringComparison.OrdinalIgnoreCase) ||
+            (string.IsNullOrWhiteSpace(cfg.Type) && (cfg.Url ?? "").TrimEnd('/').EndsWith("/sse", StringComparison.OrdinalIgnoreCase));
+
+        Dictionary<string, string> Headers() => _cfg.Headers.ToDictionary(kv => kv.Key, kv => AppSettings.ResolveSecret(kv.Value));
+
+        public async Task StartAsync(CancellationToken ct)
+        {
+            Log?.Invoke("GET " + _cfg.Url + " (HTTP+SSE)");
+            var req = new HttpRequestMessage(HttpMethod.Get, _cfg.Url);
+            req.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+            foreach (var kv in Headers()) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            HttpResponseMessage resp;
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token))
+                resp = await Http.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            try { await Http.EnsureOk(resp, $"MCP '{_name}'"); }
+            catch { resp.Dispose(); req.Dispose(); throw; }
+
+            _ = Task.Run(async () =>
+            {
+                string reason = "event stream ended";
+                try
+                {
+                    using (resp)
+                    using (req)
+                    using (var stream = await resp.Content.ReadAsStreamAsync())
+                    {
+                        await Sse.ReadAsync(stream, (evt, data) =>
+                        {
+                            if (evt == "endpoint")
+                            {
+                                var uri = new Uri(new Uri(_cfg.Url), data.Trim());
+                                Log?.Invoke("POST endpoint: " + uri);
+                                _endpoint.TrySetResult(uri);
+                            }
+                            else if (!string.IsNullOrWhiteSpace(data))
+                            {
+                                try
+                                {
+                                    var tok = JToken.Parse(data);
+                                    if (tok is JArray batch) foreach (var m in batch.OfType<JObject>()) MessageReceived?.Invoke(m);
+                                    else if (tok is JObject o) MessageReceived?.Invoke(o);
+                                }
+                                catch (JsonException) { Log?.Invoke("non-JSON event: " + data); }
+                            }
+                            return !_disposed;
+                        }, _cts.Token);
+                    }
+                }
+                catch (Exception e) { reason = e.Message; }
+                _endpoint.TrySetException(new IOException($"MCP server '{_name}' closed the event stream before sending its endpoint."));
+                if (!_disposed) Closed?.Invoke(reason);
+            });
+
+            // Wait for the endpoint so the first POST (initialize) can go out.
+            var done = await Task.WhenAny(_endpoint.Task, Task.Delay(TimeSpan.FromSeconds(15), ct));
+            if (done != _endpoint.Task) throw new TimeoutException($"MCP server '{_name}' sent no endpoint event on {_cfg.Url}.");
+            await _endpoint.Task;
+        }
+
+        public async Task SendAsync(JObject message, CancellationToken ct)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(LegacySseTransport));
+            var endpoint = await _endpoint.Task;
+            using (var req = Http.JsonRequest(HttpMethod.Post, endpoint.ToString(), message, Headers(), "application/json"))
+            using (var resp = await Http.Client.SendAsync(req, ct))
+            {
+                await Http.EnsureOk(resp, $"MCP '{_name}'");
+                // Replies come on the event stream; some servers also answer the POST directly.
+                var text = resp.Content == null ? "" : await resp.Content.ReadAsStringAsync();
+                if (!string.IsNullOrWhiteSpace(text) && text.TrimStart().StartsWith("{"))
+                {
+                    try
+                    {
+                        var o = JObject.Parse(text);
+                        if (o["jsonrpc"] != null) MessageReceived?.Invoke(o);
+                    }
+                    catch (JsonException) { /* plain "Accepted" etc. */ }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _cts.Cancel(); } catch { /* ignore */ }
+        }
+    }
 }

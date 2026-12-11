@@ -1,8 +1,8 @@
 {
   "name": "com.agentdesk.unitylink",
-  "version": "1.3.0",
-  "displayName": "K-Link - Poolside / Gemma / ChatGPT <-> Unity MCP",
-  "description": "A standalone desktop chat agent (like Claude Desktop) built in Unity 6. Talks to Poolside Laguna, Gemma, Ollama, ChatGPT and Codex models, with image input and output, and drives another Unity project through an MCP bridge (MCP for Unity or any MCP server). Includes a Unity playbook, essential tool sets for smaller models and automatic compile checks. (Formerly AgentDesk.)",
+  "version": "1.4.0",
+  "displayName": "K-Link - Poolside / Gemma / ChatGPT <-> Unity, Blender, Visual Studio (MCP)",
+  "description": "A standalone desktop chat agent (like Claude Desktop) built in Unity 6. Talks to Poolside Laguna, Gemma, Ollama, ChatGPT and Codex models, with image input and output, and drives Unity (MCP for Unity), Blender (MCP for Blender) and Visual Studio (MCP extensions) through MCP, or any other MCP server. Includes guides for each app, essential tool sets for smaller models and automatic compile checks. (Formerly AgentDesk.)",
   "unity": "6000.0",
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.1",
@@ -10,7 +10,7 @@
     "com.unity.modules.unitywebrequest": "1.0.0",
     "com.unity.modules.imageconversion": "1.0.0"
   },
-  "keywords": [
+  "keywords": ["blender", "visual-studio", 
     "ai",
     "mcp",
     "agent",

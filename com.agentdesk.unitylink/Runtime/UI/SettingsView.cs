@@ -40,13 +40,13 @@ namespace AgentDesk.UI
         static readonly string[] SuggestedOllamaModels = { "gemma4", "gemma3:4b", "gemma3:12b", "gemma3:27b", "qwen3:8b" };
 
         readonly Func<Dictionary<string, List<McpTool>>> _connectedTools;
-        readonly Func<string, bool> _isUnityServer;
+        readonly Func<string, McpApp> _detectApp;
 
-        public SettingsView(Action<AppSettings> onSave, Func<Dictionary<string, List<McpTool>>> connectedTools = null, Func<string, bool> isUnityServer = null)
+        public SettingsView(Action<AppSettings> onSave, Func<Dictionary<string, List<McpTool>>> connectedTools = null, Func<string, McpApp> detectApp = null)
         {
             _onSave = onSave;
             _connectedTools = connectedTools;
-            _isUnityServer = isUnityServer;
+            _detectApp = detectApp;
             Root = new VisualElement();
             Root.AddToClassList("ad-overlay");
             Root.style.display = DisplayStyle.None;
@@ -66,12 +66,14 @@ namespace AgentDesk.UI
 
         ScrollView _scroll;
         VisualElement _unitySection;
+        VisualElement _mcpSection;
 
-        /// <summary>Scrolls the open dialog to a section ("unity"); used by the -open-settings launch option.</summary>
+        /// <summary>Scrolls the open dialog to the app-help section ("unity"); used by the -open-settings launch option.</summary>
         public void ScrollToSection(string section)
         {
-            if (_scroll == null || section != "unity" || _unitySection == null) return;
-            _scroll.schedule.Execute(() => _scroll.scrollOffset = new Vector2(0, _unitySection.layout.y)).ExecuteLater(300);
+            var target = section == "unity" ? _unitySection : section == "mcp" ? _mcpSection : null;
+            if (_scroll == null || target == null) return;
+            _scroll.schedule.Execute(() => _scroll.scrollOffset = new Vector2(0, target.layout.y)).ExecuteLater(300);
         }
 
         string Snapshot() => JsonConvert.SerializeObject(_work, AgentJson.Compact);
@@ -168,8 +170,9 @@ namespace AgentDesk.UI
             BuildOllamaPanel();
 
             // ---------------- MCP
-            scroll.Add(Section("MCP servers (Unity bridge)",
-                "Same format as Claude Desktop's claude_desktop_config.json. stdio servers use \"command\"/\"args\"/\"env\"; HTTP servers use \"url\" (and optional \"headers\")."));
+            _mcpSection = Section("MCP servers (Unity, Blender, Visual Studio)",
+                "Same format as Claude Desktop's claude_desktop_config.json. stdio servers use \"command\"/\"args\"/\"env\"; HTTP servers use \"url\" (and optional \"headers\"; add \"type\": \"sse\" for older SSE-only servers).");
+            scroll.Add(_mcpSection);
             _mcpJson = new TextField { multiline = true, value = McpToJson(_work.McpServers) };
             _mcpJson.AddToClassList("ad-json");
             _mcpJson.verticalScrollerVisibility = ScrollerVisibility.Auto;
@@ -184,23 +187,39 @@ namespace AgentDesk.UI
             mcpRow.Add(Btn("Add MCP for Unity (HTTP)", "ad-btn", () => AddMcp("unityMCP", Presets.UnityMcpHttp())));
             scroll.Add(mcpRow);
 
+            var appsRow = Row();
+            var addBlender = Btn("Add Blender", "ad-btn", () => AddMcp("blender", Presets.BlenderMcp()));
+            addBlender.tooltip = "MCP for Blender (uvx mcp-for-blender). Needs Blender 3.0+ with the MCP for Blender add-on running: in the 3D viewport press N > MCP for Blender > Start MCP Server.";
+            appsRow.Add(addBlender);
+            var installAddon = Btn("Install Blender add-on", "ad-btn", InstallBlenderAddon);
+            installAddon.tooltip = "Opens a console that runs: " + Presets.BlenderAddonInstallCommand + ". Then enable \"MCP for Blender\" in Blender's Preferences > Add-ons.";
+            appsRow.Add(installAddon);
+            var addVs = Btn("Add Visual Studio", "ad-btn", () => AddMcp("visualstudio", Presets.VisualStudioMcpServer()));
+            addVs.tooltip = "Visual Studio 2022/2026 with the free \"MCP Server\" extension (Marketplace: CodingWithCalvin.VS-MCPServer). In Visual Studio: Tools > MCP Server > Start Server (or turn on Auto-start in its options). Uses http://localhost:5050.";
+            appsRow.Add(addVs);
+            var addBridge = Btn("Add VS IDE Bridge", "ad-btn", () => AddMcp("vs-ide-bridge", Presets.VsIdeBridge()));
+            addBridge.tooltip = "Visual Studio 2022 17.14+/2026 with VS IDE Bridge (github.com/RenegadeRiff86/Visual-Studio-MCP), started over stdio. Visual Studio must be running.";
+            appsRow.Add(addBridge);
+            scroll.Add(appsRow);
+
             var certs = new Toggle("uvx servers use the Windows certificate store (--system-certs)") { value = _work.UvSystemCerts };
             certs.tooltip = "Adds --system-certs to every uvx command when settings are saved or loaded. Fixes certificate / TLS errors behind proxies or antivirus HTTPS scanning. Needs a recent uv (update with: uv self update).";
             certs.RegisterValueChangedCallback(e => _work.UvSystemCerts = e.newValue);
             scroll.Add(certs);
 
             // ---------------- Unity
-            _unitySection = Section("Unity help for the model",
-                "How the app helps models use MCP for Unity well. These apply to every provider.");
+            _unitySection = Section("App help for the model (Unity, Blender, Visual Studio)",
+                "How the app helps models use MCP for Unity, MCP for Blender and Visual Studio well. These apply to every provider.");
             scroll.Add(_unitySection);
-            var playbookRow = Row();
-            var playbook = new Toggle("Add the Unity playbook to the system prompt") { value = _work.UseUnityPlaybook };
-            playbook.tooltip = "Rules and a worked example for driving Unity through MCP for Unity: look before changing, check compiles, Unity 6 API names, how to pass vectors and components. Edit the file to add your project's conventions.";
+            var playbook = new Toggle("Add app guides to the system prompt (for each connected app)") { value = _work.UseUnityPlaybook };
+            playbook.tooltip = "Rules and examples for driving each app: look before changing, check compiles and builds, Unity 6 API names, Blender Python tips and FBX export for Unity, Visual Studio build/error-list workflow. Edit the files to add your project's conventions.";
             playbook.RegisterValueChangedCallback(e => _work.UseUnityPlaybook = e.newValue);
-            playbook.AddToClassList("ad-grow");
-            playbookRow.Add(playbook);
-            playbookRow.Add(Btn("Edit playbook", "ad-btn", OpenPlaybook));
-            scroll.Add(playbookRow);
+            scroll.Add(playbook);
+            var guidesRow = Row();
+            guidesRow.Add(Btn("Edit Unity playbook", "ad-btn", () => OpenGuide(McpApp.Unity)));
+            guidesRow.Add(Btn("Edit Blender guide", "ad-btn", () => OpenGuide(McpApp.Blender)));
+            guidesRow.Add(Btn("Edit Visual Studio guide", "ad-btn", () => OpenGuide(McpApp.VisualStudio)));
+            scroll.Add(guidesRow);
 
             var compile = new Toggle("After a script changes, wait for Unity to compile and show errors to the model") { value = _work.AutoCompileCheck };
             compile.tooltip = "After create_script, script_apply_edits and similar tools, the app polls mcpforunity://editor/state until Unity has compiled, then adds any compiler errors from the console to the tool result.";
@@ -263,9 +282,26 @@ namespace AgentDesk.UI
             dialog.Add(footer);
         }
 
-        void OpenPlaybook()
+        void InstallBlenderAddon()
         {
-            var path = UnityAssist.EnsurePlaybookFile();
+            try
+            {
+                // A visible console, so the installer can ask which Blender version to use.
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                    "/k echo Installing the MCP for Blender add-on... & " + Presets.BlenderAddonInstallCommand +
+                    " & echo. & echo Then in Blender: Edit ^> Preferences ^> Add-ons, enable \"MCP for Blender\", and in the 3D viewport press N ^> MCP for Blender ^> Start MCP Server.")
+                { UseShellExecute = true });
+                _mcpError.text = "Follow the console window. Afterwards enable the add-on in Blender and click Start MCP Server in its N panel.";
+            }
+            catch (Exception e)
+            {
+                _mcpError.text = "Could not start the installer: " + e.Message + ". Run this in a terminal: " + Presets.BlenderAddonInstallCommand;
+            }
+        }
+
+        void OpenGuide(McpApp app)
+        {
+            var path = AppSupport.EnsureGuideFile(app);
             try
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
@@ -284,7 +320,7 @@ namespace AgentDesk.UI
             var servers = _connectedTools?.Invoke() ?? new Dictionary<string, List<McpTool>>();
             var hint = servers.Count == 0
                 ? "Connect an MCP server to choose which of its tools models may use."
-                : "Unchecked tools are hidden from every model. Essentials-only providers also skip tools outside the essential set (marked *).";
+                : "Unchecked tools are hidden from every model. Essentials-only providers also skip Unity, Blender and Visual Studio tools outside the essential set (marked *).";
             var fold = new Foldout { text = "Tools offered to models", value = false };
             fold.AddToClassList("ad-provider");
             var h = new Label(hint);
@@ -294,26 +330,26 @@ namespace AgentDesk.UI
             foreach (var kv in servers.OrderBy(k => k.Key))
             {
                 var server = kv.Key;
-                bool unity = _isUnityServer?.Invoke(server) ?? false;
+                var app = _detectApp?.Invoke(server) ?? McpApp.Other;
                 if (!_work.HiddenTools.TryGetValue(server, out var hidden) || hidden == null)
                     hidden = new List<string>();
 
                 var head = Row();
-                var title = new Label($"{server} ({kv.Value.Count} tools)");
+                var title = new Label($"{server} ({(app == McpApp.Other ? "" : AppSupport.DisplayName(app) + ", ")}{kv.Value.Count} tools)");
                 title.AddToClassList("ad-h3");
                 title.AddToClassList("ad-grow");
                 head.Add(title);
                 var toggles = new List<(Toggle t, string name)>();
                 void SetAll(Func<string, bool> on) { foreach (var (t, n) in toggles) t.value = on(n); }
                 head.Add(Btn("All", "ad-btn", () => SetAll(_ => true)));
-                if (unity) head.Add(Btn("Essentials", "ad-btn", () => SetAll(n => UnityAssist.EssentialTools.Contains(n))));
+                if (app != McpApp.Other) head.Add(Btn("Essentials", "ad-btn", () => SetAll(n => AppSupport.IsEssential(app, n))));
                 head.Add(Btn("None", "ad-btn", () => SetAll(_ => false)));
                 fold.Add(head);
 
                 foreach (var tool in kv.Value.OrderBy(t => t.Name))
                 {
                     var name = tool.Name;
-                    var label = name + (unity && UnityAssist.EssentialTools.Contains(name) ? " *" : "");
+                    var label = name + (app != McpApp.Other && AppSupport.IsEssential(app, name) ? " *" : "");
                     var t = new Toggle(label) { value = !hidden.Contains(name) };
                     var desc = (tool.Description ?? "").Trim();
                     t.tooltip = desc.Length > 300 ? desc.Substring(0, 300) + "..." : desc;
@@ -374,9 +410,9 @@ namespace AgentDesk.UI
                 sendImages.RegisterValueChangedCallback(e => p.SendImages = e.newValue);
                 fold.Add(sendImages);
 
-                var toolSets = new List<string> { "All tools", "Essentials only (about 20 everyday tools)" };
-                var toolSet = new DropdownField("Unity tools offered", toolSets, p.ToolSet == ToolSet.Essentials ? 1 : 0);
-                toolSet.tooltip = "Smaller models (Laguna, Gemma, most Ollama models) choose the right MCP for Unity tool much more reliably from a short list. Pick All tools if the model needs ProBuilder, animation, VFX, packages, tests or builds.";
+                var toolSets = new List<string> { "All tools", "Essentials only (everyday Unity, Blender and Visual Studio tools)" };
+                var toolSet = new DropdownField("MCP tools offered", toolSets, p.ToolSet == ToolSet.Essentials ? 1 : 0);
+                toolSet.tooltip = "Smaller models (Laguna, Gemma, most Ollama models) choose the right tool much more reliably from a short list. Essentials leave out Unity's ProBuilder/animation/VFX/package/test/build tools, Visual Studio's debugger/terminal/window tools and Blender's video/world generation. Pick All tools if the model needs them.";
                 toolSet.RegisterValueChangedCallback(e => p.ToolSet = toolSets.IndexOf(e.newValue) == 1 ? ToolSet.Essentials : ToolSet.All);
                 fold.Add(toolSet);
 

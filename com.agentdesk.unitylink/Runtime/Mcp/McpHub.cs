@@ -169,6 +169,10 @@ namespace AgentDesk.Mcp
         public Dictionary<string, List<McpTool>> ToolsByServer() =>
             _clients.Values.Where(c => c.IsConnected).ToDictionary(c => c.Name, c => c.Tools.ToList());
 
+        /// <summary>Names of a connected server's tools (empty if not connected).</summary>
+        public List<string> ToolNames(string server) =>
+            _clients.TryGetValue(server, out var c) && c.IsConnected ? c.Tools.Select(t => t.Name).ToList() : new List<string>();
+
         /// <summary>True if this server has a tool with that name (e.g. "read_console" means MCP for Unity).</summary>
         public bool ServerHasTool(string server, string tool) =>
             _clients.TryGetValue(server, out var c) && c.IsConnected && c.Tools.Any(t => t.Name == tool);

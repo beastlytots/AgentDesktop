@@ -90,7 +90,9 @@ namespace AgentDesk.Mcp
         {
             Name = name;
             Config = cfg;
-            _transport = cfg.IsHttp ? (IMcpTransport)new StreamableHttpTransport(name, cfg) : new StdioTransport(name, cfg);
+            _transport = !cfg.IsHttp ? new StdioTransport(name, cfg)
+                : LegacySseTransport.Wants(cfg) ? new LegacySseTransport(name, cfg)
+                : (IMcpTransport)new StreamableHttpTransport(name, cfg);
             _transport.MessageReceived += OnMessage;
             _transport.Log += s => Log?.Invoke(s);
             _transport.Closed += reason =>

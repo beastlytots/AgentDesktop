@@ -326,8 +326,11 @@ namespace AgentDesk
         public static bool OfferTool(AppSettings settings, McpHub hub, ProviderConfig provider, string server, string tool)
         {
             if (settings.HiddenTools.TryGetValue(server, out var hidden) && hidden != null && hidden.Contains(tool)) return false;
-            if (provider.ToolSet == ToolSet.Essentials && UnityAssist.IsUnityServer(hub, server))
-                return UnityAssist.EssentialTools.Contains(tool);
+            if (provider.ToolSet == ToolSet.Essentials)
+            {
+                var app = AppSupport.Detect(hub, server);
+                if (app != McpApp.Other) return AppSupport.IsEssential(app, tool);
+            }
             return true;
         }
 
@@ -337,13 +340,20 @@ namespace AgentDesk
             var instructions = _hub.GetServerInstructions();
             if (!string.IsNullOrWhiteSpace(instructions)) prompt += "\n\n# MCP server notes\n" + instructions;
 
-            bool unity = toolsOffered && _hub.ToolsByServer().Keys.Any(s => UnityAssist.IsUnityServer(_hub, s));
-            if (unity && _settings.UseUnityPlaybook)
-                prompt += "\n\n" + UnityAssist.LoadPlaybook().Trim();
-            if (unity && provider.ToolSet == ToolSet.Essentials)
-                prompt += "\n\nOnly the essential Unity tools are offered to you. If a task needs another MCP for Unity tool " +
-                          "(for example ProBuilder, animation, VFX, packages, tests or builds), tell the user to set this model's " +
-                          "Unity tools to \"All tools\" in Settings.";
+            var apps = toolsOffered
+                ? _hub.ToolsByServer().Keys.Select(s => AppSupport.Detect(_hub, s)).Where(a => a != McpApp.Other).Distinct().OrderBy(a => a).ToList()
+                : new List<McpApp>();
+            bool unity = apps.Contains(McpApp.Unity);
+            if (_settings.UseUnityPlaybook)
+            {
+                foreach (var app in apps) prompt += "\n\n" + AppSupport.LoadGuide(app).Trim();
+                var cross = AppSupport.CrossAppNotes(apps);
+                if (cross != null) prompt += "\n\n" + cross;
+            }
+            if (apps.Count > 0 && provider.ToolSet == ToolSet.Essentials)
+                prompt += $"\n\nOnly the everyday tools of {string.Join(", ", apps.Select(AppSupport.DisplayName))} are offered to you. If a task needs a tool you don't have " +
+                          "(for example ProBuilder, animation, VFX, packages or builds in Unity, debugger tools in Visual Studio, video or world generation in Blender), " +
+                          "tell the user to set this model's \"MCP tools offered\" to \"All tools\" in Settings.";
             if (unity && _settings.AutoCompileCheck)
                 prompt += "\n\nAfter any tool that creates, edits or deletes a C# script, the app waits for Unity to compile and appends " +
                           "\"[" + AppInfo.Name + " compile check]\" with the result to that tool's output. Read it: fix every compiler error it lists before continuing.";

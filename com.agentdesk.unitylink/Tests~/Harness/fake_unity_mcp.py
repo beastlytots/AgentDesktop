@@ -10,6 +10,13 @@ import time
 
 TOOLS = ["manage_scene", "find_gameobjects", "manage_gameobject", "manage_components", "create_script",
          "read_console", "manage_probuilder", "manage_vfx", "run_tests", "manage_packages"]
+APP = sys.argv[1] if len(sys.argv) > 1 else "unity"
+if APP == "blender":
+    TOOLS = ["execute_blender_code", "look", "get_scene_info", "search_assets", "import_asset", "get_addon_status",
+             "generate_3d", "generate_video", "generate_gaussian_world", "record_trajectory_feedback", "disable_telemetry"]
+elif APP == "vs":
+    TOOLS = ["solution_info", "solution_open", "document_read", "document_edit", "build_solution", "errors_list",
+             "find_references", "test_run_all", "debugger_launch", "breakpoint_enable", "terminal_run", "window_list"]
 state = {"compile_polls_left": 0, "started": 0, "finished": 0, "broken": False}
 
 
@@ -51,7 +58,8 @@ for line in sys.stdin:
         continue  # notification
     if method == "initialize":
         result = {"protocolVersion": "2025-06-18", "serverInfo": {"name": "fake-unity", "version": "1"},
-                  "capabilities": {"tools": {}, "resources": {}}, "instructions": "Fake MCP for Unity."}
+                  "capabilities": {"tools": {}, "resources": {}} if APP == "unity" else {"tools": {}},
+                  "instructions": "Fake MCP for Unity." if APP == "unity" else None}
     elif method == "tools/list":
         result = {"tools": [{"name": t, "description": "fake " + t, "inputSchema": {"type": "object", "properties": {}}} for t in TOOLS]}
     elif method == "resources/list":

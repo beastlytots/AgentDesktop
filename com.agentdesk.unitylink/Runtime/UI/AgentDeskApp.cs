@@ -232,7 +232,7 @@ namespace AgentDesk.UI
             _root.Add(BuildSidebar());
             _root.Add(BuildMain());
 
-            _settingsView = new SettingsView(OnSettingsSaved, () => _hub.ToolsByServer(), server => UnityAssist.IsUnityServer(_hub, server));
+            _settingsView = new SettingsView(OnSettingsSaved, () => _hub.ToolsByServer(), server => AppSupport.Detect(_hub, server));
             _root.Add(_settingsView.Root);
 
             _logOverlay = new VisualElement();
@@ -287,7 +287,7 @@ namespace AgentDesk.UI
             _convList.AddToClassList("ad-conv-list");
             side.Add(_convList);
 
-            var mcpHeader = new Label("Unity bridge (MCP)");
+            var mcpHeader = new Label("MCP servers");
             mcpHeader.AddToClassList("ad-side-header");
             side.Add(mcpHeader);
 
@@ -345,7 +345,7 @@ namespace AgentDesk.UI
             _input = new TextField { multiline = true };
             _input.AddToClassList("ad-input");
             _input.verticalScrollerVisibility = ScrollerVisibility.Auto;
-            _input.textEdition.placeholder = "Ask about your Unity project...  (Enter to send, Shift+Enter for a new line, Ctrl+V pastes images)";
+            _input.textEdition.placeholder = "Ask about your project...  (Enter to send, Shift+Enter for a new line, Ctrl+V pastes images)";
             // Intercept Enter before the text field inserts a newline.
             _input.RegisterCallback<KeyDownEvent>(OnInputKeyDown, TrickleDown.TrickleDown);
             composer.Add(_input);
@@ -717,7 +717,7 @@ namespace AgentDesk.UI
             var mode = p == null ? "" : p.ToolMode == ToolMode.Native ? "native tools" : p.ToolMode == ToolMode.Prompted ? "prompted tools" : "no tools";
             var offered = OfferedToolCount(p);
             var all = _hub?.ToolCount ?? 0;
-            _toolsLabel.text = p == null ? "No provider" : $"{p.Model}   |   {mode}   |   {(offered < all ? $"{offered} of {all}" : all.ToString())} Unity tools";
+            _toolsLabel.text = p == null ? "No provider" : $"{p.Model}   |   {mode}   |   {(offered < all ? $"{offered} of {all}" : all.ToString())} MCP tools";
         }
 
         async void OnSettingsSaved(AppSettings updated)

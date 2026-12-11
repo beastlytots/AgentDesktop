@@ -92,7 +92,7 @@ namespace AgentDesk
         public bool Disabled;
         public int TimeoutSeconds = 180;
 
-        [JsonIgnore] public bool IsHttp => !string.IsNullOrWhiteSpace(Url) || string.Equals(Type, "http", StringComparison.OrdinalIgnoreCase) || string.Equals(Type, "streamable-http", StringComparison.OrdinalIgnoreCase);
+        [JsonIgnore] public bool IsHttp => !string.IsNullOrWhiteSpace(Url) || string.Equals(Type, "http", StringComparison.OrdinalIgnoreCase) || string.Equals(Type, "streamable-http", StringComparison.OrdinalIgnoreCase) || string.Equals(Type, "sse", StringComparison.OrdinalIgnoreCase);
     }
 
     [Serializable]
@@ -129,9 +129,17 @@ namespace AgentDesk
         public Dictionary<string, List<string>> HiddenTools = new Dictionary<string, List<string>>();
         /// <summary>Bumped when new default providers are added, so existing installs get them once.</summary>
         public int SettingsVersion;
-        public const int CurrentSettingsVersion = 3;
+        public const int CurrentSettingsVersion = 4;
 
         public const string DefaultSystemPrompt =
+@"You are K-Link, a game-development assistant. Through MCP tools you can work in apps on this PC: usually a running Unity 6 Editor, and also Blender and Visual Studio when they are connected.
+- Use the tools to inspect the project (scenes, objects, models, scripts, files, console) before changing it.
+- Prefer small, verifiable steps. After creating or editing code, check for compile or build errors and fix them.
+- When a tool fails, read the error, adjust the arguments and retry instead of guessing.
+- Explain briefly what you did and what the user should check.";
+
+        /// <summary>The 1.3 default prompt (Unity only); replaced by the new default when unchanged.</summary>
+        const string DefaultSystemPromptV3 =
 @"You are K-Link, a game-development assistant connected to a running Unity 6 Editor through MCP tools.
 - Use the tools to inspect the project (scenes, GameObjects, scripts, console) before changing it.
 - Prefer small, verifiable steps. After creating or editing scripts, read the Unity console for compile errors and fix them.
@@ -340,6 +348,12 @@ namespace AgentDesk
                         s.SystemPrompt = "You are K-Link," + s.SystemPrompt.Substring("You are AgentDesk,".Length);
                     // Version 3: smaller models get the essential Unity tool set by default.
                     foreach (var p in s.Providers.Where(p => Presets.PrefersEssentials(p.Id))) p.ToolSet = ToolSet.Essentials;
+                }
+                if (s.SettingsVersion < 4)
+                {
+                    // Version 4: Blender and Visual Studio support; the default prompt no longer mentions Unity only.
+                    if (string.Equals(s.SystemPrompt?.Trim(), DefaultSystemPromptV3.Trim(), StringComparison.Ordinal))
+                        s.SystemPrompt = DefaultSystemPrompt;
                 }
                 s.SettingsVersion = CurrentSettingsVersion;
                 needsSave = true;
@@ -631,6 +645,38 @@ namespace AgentDesk
         {
             Command = "uvx",
             Args = new List<string> { SystemCertsFlagValue, "--from", "mcpforunityserver==10.3.0", "mcp-for-unity", "--transport", "stdio" },
+            Type = "stdio"
+        };
+
+        /// <summary>
+        /// MCP for Blender (github.com/ahujasid/blender-mcp, PyPI "mcp-for-blender", formerly "blender-mcp").
+        /// Talks to the "MCP for Blender" add-on inside Blender on localhost:9876 (BLENDER_HOST / BLENDER_PORT).
+        /// </summary>
+        public static McpServerConfig BlenderMcp() => new McpServerConfig
+        {
+            Command = "uvx",
+            Args = new List<string> { SystemCertsFlagValue, "mcp-for-blender" },
+            Type = "stdio"
+        };
+
+        /// <summary>Installs the MCP for Blender add-on into Blender (run in a console window so its questions can be answered).</summary>
+        public const string BlenderAddonInstallCommand = "uvx " + SystemCertsFlagValue + " mcp-for-blender install-addon";
+
+        /// <summary>
+        /// Visual Studio 2022/2026 with the free "MCP Server" extension (CodingWithCalvin.VS-MCPServer):
+        /// Tools > MCP Server > Start Server, then http://localhost:5050 (older versions: "type": "sse", http://localhost:5050/sse).
+        /// </summary>
+        public static McpServerConfig VisualStudioMcpServer() => new McpServerConfig
+        {
+            Url = "http://localhost:5050",
+            Type = "http"
+        };
+
+        /// <summary>Visual Studio 2022 17.14+/2026 with "VS IDE Bridge" (github.com/RenegadeRiff86/Visual-Studio-MCP), stdio mode.</summary>
+        public static McpServerConfig VsIdeBridge() => new McpServerConfig
+        {
+            Command = @"C:\Program Files\VsIdeBridge\service\VsIdeBridgeService.exe",
+            Args = new List<string> { "mcp-server" },
             Type = "stdio"
         };
 

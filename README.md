@@ -1,4 +1,4 @@
-# K-Link: Poolside Laguna, Gemma, ChatGPT and Codex → Unity 6 (via MCP)
+# K-Link: Poolside Laguna, Gemma, ChatGPT and Codex → Unity 6, Blender and Visual Studio (via MCP)
 
 K-Link (called AgentDesk before version 1.3) is a standalone Windows desktop chat app built with Unity 6. It works like Claude Desktop, with these differences:
 
@@ -6,7 +6,7 @@ K-Link (called AgentDesk before version 1.3) is a standalone Windows desktop cha
 * **Images both ways:** attach or paste pictures for the model to look at, and see screenshots and images that tools save into your Unity project right in the chat.
 * **Readable code:** code blocks are coloured like Visual Studio (C#, C++, shaders, Python, JSON, XML, shell) and each has a **Copy code** button.
 * **Unity know-how for smaller models:** a Unity playbook in the system prompt, a short essential tool list for models such as Laguna and Gemma, resource reading, and an automatic compile check after every script change.
-* **The Unity bridge:** it is a full **MCP client**, so it drives another Unity project through **MCP for Unity** the same way Claude Desktop does. It can also use any other MCP server.
+* **Unity, Blender and Visual Studio:** it is a full **MCP client**, so it drives another Unity project through **MCP for Unity**, Blender through **MCP for Blender** and Visual Studio through an MCP extension, the same way Claude Desktop does. Every provider can use them. It can also use any other MCP server.
 
 ```
  ┌──────────────┐  HTTPS/SSE   ┌─────────────────────────┐
@@ -149,17 +149,64 @@ Ollama is a free app that downloads open models (Gemma, Llama, Qwen and others) 
 
 Fenced code in replies is coloured with Visual Studio's dark theme colours: keywords, types, methods, strings, numbers, comments, preprocessor lines and attributes. C#, C++, HLSL/ShaderLab, Java/JS/TS, Python, shell/PowerShell, JSON and XML/UXML are recognised from the fence's language tag (or guessed). Long lines scroll sideways instead of wrapping. **Copy code** puts the exact code on the clipboard. Tool arguments and JSON results in tool cards are coloured too and have their own **Copy** buttons.
 
-## Helping models use Unity tools
+## Blender and Visual Studio
 
-Smaller models such as Poolside Laguna and Gemma get much better at Unity work with these four helpers. They apply whenever MCP for Unity is connected.
+Any provider can use Blender and Visual Studio once their MCP servers are added. **Settings > MCP servers** has a button for each. All of them can be connected at the same time as MCP for Unity, and the model can move work between them, for example model something in Blender and drop it into the Unity scene.
 
+### Blender (MCP for Blender)
+
+Uses [MCP for Blender](https://github.com/ahujasid/blender-mcp) (PyPI `mcp-for-blender`, formerly `blender-mcp`). Needs Blender 3.0 or newer and uv.
+
+1. **Install the add-on:** click **Settings > Install Blender add-on**. A console window runs `uvx --system-certs mcp-for-blender install-addon` and asks which Blender to use if you have several. You can also download `addon.py` from the project and install it in Blender with *Edit > Preferences > Add-ons > Install…*.
+2. **Start it in Blender:** enable **MCP for Blender** in *Preferences > Add-ons*. Then in the 3D viewport press **N**, open the **MCP for Blender** tab and click **Start MCP Server**. It listens on `localhost:9876`.
+3. **Add it to K-Link:** click **Add Blender**, then **Save & reconnect**. This adds:
+
+```json
+"blender": { "command": "uvx", "args": ["--system-certs", "mcp-for-blender"] }
+```
+
+The model can read the scene (`get_scene_info`), run Blender Python (`execute_blender_code`), look at the viewport or camera (`look`, the picture shows in the chat), and search, import or generate assets. Notes:
+
+* `execute_blender_code` runs any Python inside Blender, so keep tool approval on, or at least save your .blend first.
+* Run only one copy of the Blender MCP server. If Claude Desktop or Cursor also uses Blender, close it, or give each Blender its own port (`"env": { "BLENDER_PORT": "9877" }` plus the same port in the add-on).
+* The add-on's socket has no password; keep it on localhost.
+* If Windows Smart App Control blocks `uvx` (error 4551), use `"command": "py", "args": ["-m", "blender_mcp"]` after `py -m pip install mcp-for-blender`.
+
+### Visual Studio
+
+Visual Studio itself is only an MCP *client*, so it needs an extension that shares the IDE over MCP. Two work with K-Link:
+
+* **"MCP Server" extension** (free, Visual Studio 2022 and 2026). Install **MCP Server** by CodingWithCalvin from the Visual Studio Marketplace (*Extensions > Manage Extensions*). In Visual Studio choose *Tools > MCP Server > Start Server*, or turn on **Auto-start server** in *Tools > Options > MCP Server*. In K-Link click **Add Visual Studio**:
+
+  ```json
+  "visualstudio": { "url": "http://localhost:5050", "type": "http" }
+  ```
+
+  It offers about 80 tools: solution, documents, editor, build, error list, navigation, tests, debugger, terminal and windows. If K-Link can't connect, the extension may be an older version that only speaks the older SSE transport. Change the entry to `"url": "http://localhost:5050/sse", "type": "sse"`; K-Link supports both.
+* **VS IDE Bridge** (free, [GitHub](https://github.com/RenegadeRiff86/Visual-Studio-MCP), Visual Studio 2022 17.14+ or 2026). Run its installer, start Visual Studio, then click **Add VS IDE Bridge**:
+
+  ```json
+  "vs-ide-bridge": { "command": "C:\\Program Files\\VsIdeBridge\\service\\VsIdeBridgeService.exe", "args": ["mcp-server"] }
+  ```
+
+  It can also serve Streamable HTTP on `http://localhost:43118/mcp` (*Tools > VS IDE Bridge > Toggle Streamable HTTP MCP Server*).
+
+Both extensions include tools that run terminal commands. Keep tool approval on, or hide those tools in **Settings > Tools offered to models**.
+
+For a Unity project, open its solution in Visual Studio with *Assets > Open C# Project* in Unity. Unity still compiles the game's scripts: after the model edits a Unity script through Visual Studio, it calls Unity's `refresh_unity` and K-Link's compile check reports any errors.
+
+## Helping models use Unity, Blender and Visual Studio
+
+Smaller models such as Poolside Laguna and Gemma get much better at this work with these helpers. K-Link recognises MCP for Unity, MCP for Blender and Visual Studio servers by their tools (or names such as `blender`, `visualstudio`, `vs-ide-bridge`), and the helpers apply to whichever are connected.
+
+* **App guides:** each connected app gets a guide in the system prompt: the Unity playbook (below), a Blender guide (look at the scene first, small `bpy` scripts, materials and modifiers in Blender 4/5, FBX export settings for Unity) and a Visual Studio guide (open the solution, read before editing, build and fix the Error List, careful with the debugger and terminal). With two or more apps connected, notes on moving work between them are added too, such as exporting FBX from Blender straight into the Unity project's `Assets` folder. The guides are `unity_playbook.md`, `blender_guide.md` and `visualstudio_guide.md` in the data folder. Edit them from **Settings > App help for the model**. Delete a file to get the built-in version back.
 * **Unity playbook:** a set of rules and a worked example added to the system prompt. It covers looking before changing anything, checking compiles, Unity 6 API names (`linearVelocity`, `FindFirstObjectByType`), the Input System, how to pass vectors and components, and what to do when a tool fails. It lives in `unity_playbook.md` in the data folder. Open it with **Settings > Unity help for the model > Edit playbook** and add your own project's conventions (folders, naming, render pipeline). Delete the file to get the built-in version back. Turn it off with **Add the Unity playbook to the system prompt**.
 * **Resource reading:** models get two built-in tools, `klink__list_resources` and `klink__read_resource`. They can read MCP for Unity's live state, such as `mcpforunity://editor/state` (is Unity compiling or ready?), `mcpforunity://project/info` (render pipeline, Unity version, installed packages) and the menu items. MCP for Unity's own instructions tell models to read these. Reading a resource changes nothing, so it never asks for approval.
-* **Essential tools:** MCP for Unity offers about 40 tools with large descriptions. Smaller models choose the right one much more often from a short list. Each provider has **Unity tools offered**: *All tools*, or *Essentials only*, about 20 everyday tools for scenes, objects, components, scripts, assets, materials, prefabs, the console, the editor, the camera and `batch_execute`. Laguna, Gemma and new Ollama providers use Essentials by default (existing settings are switched once when upgrading to 1.3). Choose *All tools* when a model needs ProBuilder, animation, VFX, packages, tests or builds. The header shows how many Unity tools the current model gets, for example "6 of 10 Unity tools". **Tools offered to models** in Settings hides individual tools from every model.
+* **Essential tools:** MCP for Unity offers about 40 tools with large descriptions, and Visual Studio's MCP Server about 80. Smaller models choose the right one much more often from a short list. Each provider has **Unity tools offered**: *All tools*, or *Essentials only*, about 20 everyday tools for scenes, objects, components, scripts, assets, materials, prefabs, the console, the editor, the camera and `batch_execute`. Laguna, Gemma and new Ollama providers use Essentials by default (existing settings are switched once when upgrading to 1.3). Essentials also leave out Visual Studio's debugger, coverage, terminal, window and dialog tools, and Blender's video and world generation. Choose *All tools* when a model needs ProBuilder, animation, VFX, packages, tests or builds, or those Visual Studio and Blender extras. The header shows how many Unity tools the current model gets, for example "6 of 10 Unity tools". **Tools offered to models** in Settings hides individual tools from every model.
 * **Automatic compile check:** after a tool creates, edits or deletes a C# script (including inside `batch_execute`), K-Link waits for Unity to finish compiling by polling `mcpforunity://editor/state`. It then reads the console and adds the result to that tool's output, for example `[K-Link compile check] Unity finished compiling with 1 compiler error(s) ... Assets/Scripts/Rotator.cs(7,10): error CS1002: ; expected`. The model sees errors right away instead of having to remember to check. The status bar shows the wait. Turn it off, or change **Longest wait for a compile** (default 90 s), in Settings.
 * **Notes for one model:** each provider has **Extra instructions for this model**, added to the system prompt for that provider only. Use it for a mistake a particular model keeps making.
 
-## MCP servers (the Unity bridge)
+## MCP servers
 
 The format is the same as Claude Desktop's `claude_desktop_config.json`:
 
@@ -239,10 +286,11 @@ If you add or rename files, open the package in a Unity project where it's **emb
 | `Providers/OllamaService.cs` | Ollama status/version, list/show/pull/delete models, find and start `ollama serve` |
 | `Providers/OpenAIResponsesProvider.cs` | OpenAI `/v1/responses` (ChatGPT, Codex): streaming, reasoning summaries, encrypted reasoning replay, images |
 | `Providers/PromptedToolsProvider.cs` | Tool calling for models without function calling |
-| `Mcp/McpTransports.cs` | stdio (child process) and Streamable HTTP transports |
+| `Mcp/McpTransports.cs` | stdio (child process), Streamable HTTP and the older HTTP+SSE transports |
 | `Mcp/McpClient.cs` | JSON-RPC: `initialize`, `tools/list` (paged), `tools/call`, ping, cancellation |
 | `Mcp/McpHub.cs` | Several servers at once, tool name mapping, the built-in resource tools, status and logs |
 | `Agent/AgentSession.cs` | The agent loop: model → tools → results → model, with approvals, the tool filter and history repair |
+| `Agent/AppSupport.cs` | Recognises Unity, Blender and Visual Studio servers; their guides, essential tools and cross-app notes |
 | `Agent/UnityAssist.cs` | Unity help: essential tool set, the Unity playbook, the automatic compile check |
 | `UI/*.cs`, `Resources/AgentDesk/*.uss` | UI Toolkit interface, built in code: sidebar, chat, markdown, tool cards, settings |
 | `UI/CodeHighlighter.cs` | Syntax colouring for code blocks |
@@ -268,9 +316,13 @@ The tests check:
 * `--system-certs` placement for uvx servers.
 * Settings persistence: every provider field survives a save and reload, providers are recovered after MCP for Unity rewrites the file or after it gets corrupted, and the 1.1 → 1.2 upgrade runs once.
 * Unity help, against a fake MCP for Unity server (`fake_unity_mcp.py`): the essential tool set and hidden tools, listing and reading resources, spotting script changes, and the compile check for a clean compile and for a compiler error.
+* Blender and Visual Studio: recognising the servers, their essential tools, cross-app notes, the Blender preset, and a full connection and tool call over the older SSE transport (`fake_sse_mcp.py`).
 * A real `initialize` and `tools/list` handshake with `mcp-for-unity` through `uvx`.
 
 ## Troubleshooting
+
+* **Blender tools fail with "Could not connect to Blender":** in Blender, press N in the 3D viewport, open **MCP for Blender** and click **Start MCP Server**. Check that nothing else (Claude Desktop, Cursor) runs its own Blender MCP server on the same port.
+* **Visual Studio shows red in the sidebar:** start the server in Visual Studio (*Tools > MCP Server > Start Server*) and press **Reconnect all**. If it still fails, switch the entry to `"url": "http://localhost:5050/sse", "type": "sse"`. For VS IDE Bridge, Visual Studio must be running and the service installed.
 
 * **The model picks the wrong Unity tool or gets arguments wrong:** set its provider to **Unity tools offered: Essentials only**, keep the playbook on, and add a line about the mistake to **Extra instructions for this model**.
 * **"Unity did not start compiling":** the Unity Editor may be in the background with Auto Refresh off. Bring it to the front, or let the model call `refresh_unity`.

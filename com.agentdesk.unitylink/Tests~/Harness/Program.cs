@@ -242,6 +242,66 @@ class Program
             hub.DisconnectAll();
         }
 
+        // ---------------------------------------------------------------- 3g. Blender + Visual Studio
+        Console.WriteLine("3g. Blender and Visual Studio servers");
+        {
+            var fakePy = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "fake_unity_mcp.py"));
+            McpServerConfig Fake(string app) => new McpServerConfig { Command = "python", Args = new List<string> { "-u", fakePy, app }, TimeoutSeconds = 30 };
+            var hub = new McpHub();
+            await hub.ConnectAllAsync(new Dictionary<string, McpServerConfig>
+            {
+                ["unityMCP"] = Fake("unity"),
+                ["blender"] = Fake("blender"),
+                ["visualstudio"] = Fake("vs")
+            });
+            Check(AppSupport.Detect(hub, "unityMCP") == McpApp.Unity && AppSupport.Detect(hub, "blender") == McpApp.Blender && AppSupport.Detect(hub, "visualstudio") == McpApp.VisualStudio,
+                "Unity, Blender and Visual Studio servers recognised");
+            Check(AppSupport.Detect("my-vs", new[] { "LoadSolution", "FindSymbols" }) == McpApp.VisualStudio && AppSupport.Detect("vs-ide-bridge", new string[0]) == McpApp.VisualStudio
+                  && AppSupport.Detect("filesystem", new[] { "read_file" }) == McpApp.Other, "other Visual Studio extensions recognised; unrelated servers left alone");
+
+            var st = new AppSettings();
+            var laguna = Presets.PoolsideLaguna();
+            var offered = hub.GetToolSpecs((sv, t) => AgentSession.OfferTool(st, hub, laguna, sv, t)).Select(t => t.Name).ToList();
+            Check(offered.Contains("blender__execute_blender_code") && offered.Contains("blender__look") && !offered.Contains("blender__generate_video"),
+                "Blender essentials keep code/look, drop video generation");
+            Check(offered.Contains("visualstudio__build_solution") && offered.Contains("visualstudio__errors_list") && !offered.Contains("visualstudio__debugger_launch")
+                  && !offered.Contains("visualstudio__terminal_run") && !offered.Contains("visualstudio__breakpoint_enable"),
+                "Visual Studio essentials keep build/errors, drop debugger/terminal");
+            var all = hub.GetToolSpecs((sv, t) => AgentSession.OfferTool(st, hub, Presets.ChatGPT(), sv, t));
+            Check(all.Count(t => t.Name.StartsWith("visualstudio__")) == 12 && all.Count(t => t.Name.StartsWith("blender__")) == 11, "All tools offers every Blender and Visual Studio tool");
+
+            var cross = AppSupport.CrossAppNotes(new List<McpApp> { McpApp.Unity, McpApp.Blender, McpApp.VisualStudio });
+            Check(cross.Contains("export_scene.fbx") && cross.Contains("refresh_unity") && cross.Contains(".sln"), "cross-app notes: Blender FBX into Unity, VS edits refreshed in Unity");
+            Check(AppSupport.CrossAppNotes(new List<McpApp> { McpApp.Unity }) == null, "no cross-app notes with one app");
+            Check(AppSupport.DefaultBlenderGuide.Contains("get_scene_info") && AppSupport.DefaultVisualStudioGuide.Contains("Error List"), "Blender and Visual Studio guides");
+            hub.DisconnectAll();
+
+            var blender = Presets.BlenderMcp();
+            var cfgs = new AppSettings { McpServers = new Dictionary<string, McpServerConfig> { ["blender"] = blender } };
+            cfgs.Normalize();
+            Check(blender.Args.SequenceEqual(new[] { "--system-certs", "mcp-for-blender" }), "Blender preset: uvx --system-certs mcp-for-blender (not doubled)");
+            Check(Presets.VisualStudioMcpServer().IsHttp && !LegacySseTransport.Wants(Presets.VisualStudioMcpServer())
+                  && LegacySseTransport.Wants(new McpServerConfig { Url = "http://localhost:5050/sse" })
+                  && LegacySseTransport.Wants(new McpServerConfig { Url = "http://localhost:5050", Type = "sse" }), "transport choice: Streamable HTTP by default, SSE for /sse or type sse");
+
+            // Legacy HTTP+SSE server (older Visual Studio extensions).
+            var ssePort = 8766;
+            var sseProc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("python",
+                $"-u \"{Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "fake_sse_mcp.py"))}\" {ssePort}") { UseShellExecute = false, CreateNoWindow = true });
+            try
+            {
+                await Task.Delay(1200);
+                using var sseClient = new McpClient("vsSse", new McpServerConfig { Url = $"http://127.0.0.1:{ssePort}/sse", TimeoutSeconds = 20 });
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await sseClient.ConnectAsync(cts.Token);
+                Check(sseClient.IsConnected && sseClient.Tools.Count == 4, "legacy SSE: connected, " + sseClient.Tools.Count + " tools");
+                var built = await sseClient.CallToolAsync("build_solution", new JObject(), cts.Token);
+                Check(!built.IsError && built.Text.Contains("Build succeeded"), "legacy SSE: tool call answered over the event stream");
+            }
+            catch (Exception e) { Check(false, "legacy SSE: " + e.GetType().Name + ": " + e.Message); }
+            finally { try { sseProc.Kill(); } catch { } }
+        }
+
         // ---------------------------------------------------------------- 4. Real MCP for Unity over stdio
         Console.WriteLine("4. MCP client -> real MCP for Unity server (uvx, stdio)");
         using (var client = new McpClient("unityMCP", Presets.UnityMcpStdio()))
